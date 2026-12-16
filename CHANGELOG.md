@@ -1,5 +1,11 @@
 # Histórico
 
+## 0.4.0-preview
+
+- Ícone do CJ no XMB e aba de jogos do PKGi em modo de leitura, com deduplicação, busca e paginação.
+- Entradas com pacote HTTPS direto elegível usam a fila existente. A instalação continua no Gerenciador de Pacotes.
+- Ícones dos títulos instalados disponíveis em Meus jogos e consulta de capa por ID na ficha selecionada.
+
 ## 0.3.0-preview
 
 - Downloads e parciais isolados na pasta do app. A preparação manual para o XMB cria um PKG com nome identificado e recusa arquivos já existentes.

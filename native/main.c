@@ -1,5 +1,7 @@
 #include "transfer.h"
 #include "library.h"
+#include "pkgi.h"
+#include "artwork.h"
 #include <cell/sysutil_oskdialog.h>
 #include <sys/memory.h>
 #include <tiny3d.h>
@@ -31,7 +33,8 @@ static unsigned char bitmap[] = {
 };
 #define BUNDLED_COUNT (sizeof bundled / sizeof bundled[0])
 #define SOURCE_COUNT 11
-#define GAME_COUNT (BUNDLED_COUNT + (SOURCE_COUNT - 1) * LIBRARY_LIMIT)
+#define PKGI_FIRST (BUNDLED_COUNT + (SOURCE_COUNT - 1) * LIBRARY_LIMIT)
+#define GAME_COUNT (PKGI_FIRST + PKGI_LIMIT)
 #define QUEUE_LIMIT 24
 #define LIST_LIMIT 256
 #define WHITE 0xf2f4ffff
@@ -43,10 +46,10 @@ static unsigned char bitmap[] = {
 
 static const uint32_t palette[] = {0x9153f8ff, 0x087f90ff, 0x5456d9ff};
 typedef enum { HOME, LIBRARY, SEARCH, FAVORITES, DOWNLOADS, INSTALLED, STORAGE,
-               CLEANUP, SOURCES, COMMERCIAL, HELP, DIAG, PAGE_COUNT } Page;
+               CLEANUP, SOURCES, PKGI, COMMERCIAL, HELP, DIAG, PAGE_COUNT } Page;
 static const char *tabs[] = {
     "Início", "Todos os jogos", "Pesquisar", "Favoritos", "Downloads", "Meus jogos",
-    "Armazenamento", "Limpeza", "Bibliotecas", "Catálogo PS3", "Tutorial", "Meu PS3"
+    "Armazenamento", "Limpeza", "Bibliotecas", "Jogos do PKGi", "Catálogo PS3", "Tutorial", "Meu PS3"
 };
 static char library_names[SOURCE_COUNT][48] = {
     "Todos os jogos", "Brewology", "PS3 World", "Fonte pessoal 1", "Fonte pessoal 2"
@@ -59,6 +62,9 @@ static Library sources[SOURCE_COUNT - 1], incoming;
 static char personal_ids[SOURCE_COUNT - 3][LIBRARY_LIMIT][48];
 static Game catalog[GAME_COUNT];
 static bool duplicate[GAME_COUNT];
+static PkgiGame pkgi_games[PKGI_LIMIT];
+static unsigned pkgi_count;
+static bool pkgi_truncated;
 static time_t source_updated[SOURCE_COUNT];
 static bool source_failed[SOURCE_COUNT];
 static unsigned importing, source_selection, region_filter, compatibility_filter;
@@ -71,6 +77,7 @@ static unsigned library_filter;
 static unsigned game_library(const Game *game)
 {
     const size_t i = (size_t)(game - catalog);
+    if (i >= PKGI_FIRST) return SOURCE_COUNT;
     if (i >= BUNDLED_COUNT) return 1 + (i - BUNDLED_COUNT) / LIBRARY_LIMIT;
     if (strstr(game->source, "https://store.brewology.com/") == game->source) return 1;
     if (strstr(game->source, "https://ps3.world/") == game->source) return 2;
@@ -78,6 +85,7 @@ static unsigned game_library(const Game *game)
 }
 typedef struct { char id[10], title[96], version[12]; } Installed;
 static Installed installed[LIST_LIMIT];
+static Game installed_art[LIST_LIMIT];
 static unsigned installed_count, selection, tab, previous_tab;
 static unsigned download_return_page, download_return_selection, download_return_library;
 static bool download_return;
@@ -88,10 +96,11 @@ static bool opening = true;
 static char search[13], notice[128];
 static unsigned letter, frame;
 static uint64_t free_bytes;
-enum { COVER_WIDTH = 160, COVER_HEIGHT = 88, COVER_BYTES = COVER_WIDTH * COVER_HEIGHT * 4 };
 static unsigned char *cover_memory;
 static const Game *cover_game[3];
 static bool cover_valid[3];
+static int online_requested = -1, online_ready = -1, online_attempted = -1;
+static unsigned char online_cover[COVER_BYTES];
 static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ";
 
 static void source_path(char *path, size_t capacity, unsigned source, const char *extension)
@@ -102,7 +111,7 @@ static void source_path(char *path, size_t capacity, unsigned source, const char
 static void mark_duplicates(void)
 {
     memset(duplicate, 0, sizeof duplicate);
-    for (size_t i = BUNDLED_COUNT + 2 * LIBRARY_LIMIT; i < GAME_COUNT; ++i) {
+    for (size_t i = BUNDLED_COUNT + 2 * LIBRARY_LIMIT; i < PKGI_FIRST; ++i) {
         if (!catalog[i].id) continue;
         for (size_t j = 0; j < i; ++j)
             if (catalog[j].id && !strcmp(catalog[i].title_id, catalog[j].title_id)) {
@@ -160,6 +169,14 @@ static void load_sources(void)
         }
     }
     mark_duplicates();
+    pkgi_count = pkgi_read("/dev_hdd0/game/NP00PKGI3/USRDIR", pkgi_games, &pkgi_truncated);
+    for (unsigned i = 0; i < pkgi_count; ++i) {
+        PkgiGame *item = &pkgi_games[i];
+        catalog[PKGI_FIRST + i] = (Game){.id = item->local_id, .title_id = item->id,
+            .name = item->name, .author = "PKGi PS3", .category = "Jogo PS3", .description = "",
+            .version = "", .url = item->url, .source = "", .notice = "",
+            .expected_size = item->bytes, .region = item->region, .sha256 = item->sha256};
+    }
 }
 
 static void panel(float x, float y, float w, float h, uint32_t top, uint32_t bottom)
@@ -183,6 +200,14 @@ static bool cover(const Game *game, unsigned slot, float x, float y, float w, fl
         FILE *file = fopen(name, "rb");
         cover_valid[slot] = file && fread(tile, 1, COVER_BYTES, file) == COVER_BYTES;
         if (file) fclose(file);
+        if (!cover_valid[slot]) {
+            snprintf(name, sizeof name, "/dev_hdd0/game/%s/ICON0.PNG", game->title_id);
+            cover_valid[slot] = artwork_png(name, tile);
+        }
+        if (!cover_valid[slot] && online_ready >= 0 && game == &catalog[online_ready]) {
+            memcpy(tile, online_cover, COVER_BYTES);
+            cover_valid[slot] = true;
+        }
     }
     if (!cover_valid[slot]) return false;
     tiny3d_SetTexture(0, tiny3d_TextureOffset(tile), COVER_WIDTH, COVER_HEIGHT,
@@ -281,6 +306,7 @@ static void read_sfo(Installed *item)
 static void refresh_installed(void)
 {
     installed_count = 0;
+    memset(cover_game, 0, sizeof cover_game);
     DIR *dir = opendir("/dev_hdd0/game");
     installed_readable = dir != NULL;
     if (!dir) return;
@@ -298,7 +324,9 @@ static void refresh_installed(void)
         if (stat(boot_path, &info) != 0 || !S_ISREG(info.st_mode)) continue;
         read_sfo(&item);
         if (!*item.title) memcpy(item.title, item.id, sizeof item.id);
-        installed[installed_count++] = item;
+        installed[installed_count] = item;
+        installed_art[installed_count].title_id = installed[installed_count].id;
+        ++installed_count;
     }
     closedir(dir);
 }
@@ -337,7 +365,9 @@ static void favorites_io(bool write)
 static unsigned game_list(unsigned *indices)
 {
     unsigned count = 0;
-    for (unsigned i = 0; i < GAME_COUNT; ++i) {
+    const unsigned start = tab == PKGI ? PKGI_FIRST : 0;
+    const unsigned limit = tab == PKGI ? PKGI_FIRST + pkgi_count : PKGI_FIRST;
+    for (unsigned i = start; i < limit; ++i) {
         const Game *game = &catalog[i];
         if (!game->id) continue;
         const unsigned source = game_library(game);
@@ -350,7 +380,7 @@ static unsigned game_list(unsigned *indices)
                    (const char *[]){"", "ALL", "USA", "EUR", "JPN"}[region_filter])) continue;
         if ((tab == LIBRARY || tab == SEARCH) && compatibility_filter &&
             (compatibility_filter == 1 ? !game_installed(game) : game_installed(game))) continue;
-        if ((tab == SEARCH || (tab == LIBRARY && library_filter)) && *search) {
+        if ((tab == SEARCH || tab == PKGI || (tab == LIBRARY && library_filter)) && *search) {
             size_t length = strlen(search);
             const char *match = game->name;
             while (*match && strncasecmp(match, search, length)) ++match;
@@ -405,7 +435,7 @@ static void nav(void)
         snprintf(storage, sizeof storage, "%s livres no PS3", size);
     } else snprintf(storage, sizeof storage, "Armazenamento indisponível");
     label(404, 67, 16, loaded_storage && free_bytes < 1073741824 ? WARNING : CYAN, storage);
-    label(744, 69, 13, LAVENDER, "0.3.0");
+    label(744, 69, 13, LAVENDER, "0.4.0");
 }
 
 static bool busy(Transfer state);
@@ -452,7 +482,9 @@ static void card(const Game *game, unsigned index, int x, bool focus)
     char name[29];
     snprintf(name, sizeof name, "%.28s", game->name);
     label(x + 12, 289, 15, WHITE, name);
-    label(x + 12, 336, 14, MUTED, favorites[index] ? "Favorito" :
+    label(x + 12, 336, 14, MUTED, index >= PKGI_FIRST ?
+          (game_installed(game) ? "Instalado" : *game->url ? "PKG HTTPS" : "Consultar no PKGi") :
+          favorites[index] ? "Favorito" :
           !strcmp(game->category, "Port") ? "Exige arquivos próprios" : "Jogo independente");
     label(x + 12, 354, 15, focus ? CYAN : LAVENDER, focus ? "X  Ver jogo" : game->version);
 }
@@ -484,7 +516,8 @@ static void details(void)
         format_size(size, sizeof size, bytes);
         snprintf(line, sizeof line, "PKG conferido (%s) | X: Preparar no XMB", size);
         label(282, 337, 18, CYAN, line);
-    } else if (busy(transfer_snapshot())) {
+    } else if (!*game->url) label(282, 337, 17, MUTED, "Consulte a disponibilidade no PKGi.");
+    else if (busy(transfer_snapshot())) {
         bool queued = active_game == selected_game;
         for (unsigned i = 0; i < pending_count; ++i)
             queued = queued || pending[i] == (unsigned)selected_game;
@@ -601,10 +634,17 @@ static void downloads(Transfer state)
 static void content(Transfer state)
 {
     if (selected_game >= 0) { details(); return; }
-    if (tab <= FAVORITES) {
+    if (tab <= FAVORITES || tab == PKGI) {
         unsigned indices[GAME_COUNT];
         const unsigned count = game_list(indices);
-        if (tab == SEARCH || (tab == LIBRARY && library_filter)) {
+        if (tab == PKGI) {
+            char line[86];
+            snprintf(line, sizeof line, "PKGi | %u jogos%s | [%s] + %c | %u/%u", count,
+                pkgi_truncated ? " (limite)" : "", search, alphabet[letter],
+                count ? selection / 3 + 1 : 0, (count + 2) / 3);
+            label(42, 116, 18, CYAN, line);
+            label(42, 141, 14, MUTED, "Cima/Baixo: letra  Quadrado: inserir  Triângulo: apagar");
+        } else if (tab == SEARCH || (tab == LIBRARY && library_filter)) {
             char line[78];
             snprintf(line, sizeof line, "%.27s | %u | [%s] + %c | %u/%u",
                      library_names[library_filter], count, search, alphabet[letter],
@@ -617,7 +657,8 @@ static void content(Transfer state)
                      library_names[library_filter], count, count ? selection / 3 + 1 : 0, (count + 2) / 3);
             label(42, 121, 18, WHITE, title);
         } else label(42, 121, 18, WHITE, tab == FAVORITES ? "Seus favoritos" : "Jogos independentes");
-        if (!count) label(42, 182, 19, MUTED, "Nenhum jogo encontrado.");
+        if (!count) label(42, 182, 19, MUTED, tab == PKGI && !pkgi_count ?
+                          "Atualize a lista de jogos no PKGi e reabra o Boladão." : "Nenhum jogo encontrado.");
         if (tab == LIBRARY || tab == SEARCH) {
             char filters[96];
             snprintf(filters, sizeof filters, "Select  Região: %s     R2  Instalação: %s",
@@ -635,11 +676,13 @@ static void content(Transfer state)
         char line[76];
         snprintf(line, sizeof line, "%u títulos identificados | Quadrado: atualizar", installed_count);
         label(42, 116, 17, CYAN, installed_readable ? line : "Acesso à lista de jogos indisponível.");
-        const unsigned first = selection / 6 * 6;
-        for (unsigned i = first; i < first + 6 && i < installed_count; ++i) {
-            int y = 155 + 41 * (int)(i - first);
-            panel(42, y, 765, 37, i == selection ? 0x30466aff : PANEL, PANEL);
-            label(52, y + 6, 17, WHITE, installed[i].title);
+        const unsigned first = selection / 3 * 3;
+        for (unsigned i = first; i < first + 3 && i < installed_count; ++i) {
+            int y = 155 + 80 * (int)(i - first);
+            panel(42, y, 765, 70, i == selection ? 0x30466aff : PANEL, PANEL);
+            cover(&installed_art[i], i - first, 52, y + 4, 112, 61);
+            snprintf(line, sizeof line, "%.50s", installed[i].title);
+            label(172, y + 12, 17, WHITE, line);
             snprintf(line, sizeof line, "%s  %s", installed[i].id, installed[i].version);
             label(643, y + 7, 13, LAVENDER, line);
         }
@@ -752,7 +795,7 @@ static void change_page(unsigned page)
     previous_tab = tab;
     tab = page;
     selection = page == SOURCES ? source_selection : 0;
-    if (page == LIBRARY || page == SEARCH || page == COMMERCIAL) {
+    if (page == LIBRARY || page == SEARCH || page == COMMERCIAL || page == PKGI) {
         library_filter = region_filter = compatibility_filter = 0;
         *search = 0;
     }
@@ -774,7 +817,7 @@ static void next_download(void)
 {
     while (pending_count) {
         const unsigned index = dequeue(0);
-        if (game_installed(&catalog[index]) || package_bytes(&catalog[index], false)) continue;
+        if (!*catalog[index].url || game_installed(&catalog[index]) || package_bytes(&catalog[index], false)) continue;
         active_game = (int)index;
         queue_save(false);
         transfer_start(&catalog[index]);
@@ -792,10 +835,34 @@ static void open_library(unsigned source)
 static bool can_import(void)
 {
     const Transfer state = transfer_snapshot();
-    if (!importing && !pending_count &&
+    if (!importing && online_requested < 0 && !pending_count &&
         (active_game < 0 || state.state == COMPLETE || state.state == EXPORTED) && !busy(state)) return true;
     snprintf(notice, sizeof notice, "Conclua ou remova a fila antes de atualizar.");
     return false;
+}
+
+static void update_online_cover(Transfer state)
+{
+    if (online_requested >= 0 && !busy(state)) {
+        if (state.state == COMPLETE &&
+            artwork_jpeg(APP_DATA "/cover.incoming.jpg", online_cover)) {
+            online_ready = online_requested;
+            memset(cover_game, 0, sizeof cover_game);
+        }
+        remove(APP_DATA "/cover.incoming.jpg");
+        online_attempted = online_requested;
+        online_requested = -1;
+    }
+    if (selected_game < (int)PKGI_FIRST || online_attempted == selected_game ||
+        online_ready == selected_game || online_requested >= 0 || importing ||
+        active_game >= 0 || pending_count || busy(state)) return;
+    const Game *game = &catalog[selected_game];
+    if (game_installed(game)) return;
+    const char *language = !strcmp(game->region, "USA") ? "US" :
+        !strcmp(game->region, "JPN") ? "JA" : "EN";
+    char url[128];
+    snprintf(url, sizeof url, "https://art.gametdb.com/ps3/cover/%s/%s.jpg", language, game->title_id);
+    if (transfer_cover(url)) online_requested = selected_game;
 }
 
 static void import_source(unsigned source, const char *url)
@@ -921,6 +988,15 @@ static void on_input(unsigned primary, unsigned buttons)
             }
             return;
         }
+        if ((buttons & PAD_CTRL_CROSS) && !*game->url) {
+            snprintf(notice, sizeof notice, "Esta entrada está disponível para consulta.");
+            return;
+        }
+        if ((buttons & PAD_CTRL_CROSS) && online_requested >= 0) {
+            transfer_pause();
+            snprintf(notice, sizeof notice, "Aguarde a capa parar. Pressione X novamente para baixar.");
+            return;
+        }
         if ((buttons & PAD_CTRL_CROSS) && !installation_slot_free(game)) {
             snprintf(notice, sizeof notice, "Identificador ocupado ou não verificável. Download bloqueado.");
             return;
@@ -980,9 +1056,9 @@ static void on_input(unsigned primary, unsigned buttons)
         const unsigned count = commercial_list(indices);
         if ((primary & PAD_CTRL_LEFT) && selection) --selection;
         if ((primary & PAD_CTRL_RIGHT) && selection + 1 < count) ++selection;
-    } else if (tab <= FAVORITES) {
+    } else if (tab <= FAVORITES || tab == PKGI) {
         unsigned indices[GAME_COUNT];
-        if (tab == SEARCH || (tab == LIBRARY && library_filter)) search_input(primary, buttons);
+        if (tab == SEARCH || tab == PKGI || (tab == LIBRARY && library_filter)) search_input(primary, buttons);
         if (tab == SEARCH || tab == LIBRARY) {
             if (primary & PAD_CTRL_SELECT) { region_filter = (region_filter + 1) % 5; selection = 0; }
             if (buttons & PAD_CTRL_R2) { compatibility_filter = (compatibility_filter + 1) % 3; selection = 0; }
@@ -1076,6 +1152,7 @@ int main(void)
     if (cellSysutilRegisterCallback(0, system_callback, NULL) != 0) { ioPadEnd(); return 4; }
     refresh_installed();
     load_sources();
+    tab = PKGI;
     favorites_io(false);
     queue_load();
     FILE *welcome = fopen(APP_DATA "/welcome", "rb");
@@ -1103,6 +1180,7 @@ int main(void)
             last_primary = primary; last_buttons = buttons;
         }
         Transfer state = transfer_snapshot();
+        update_online_cover(state);
         if (importing) finish_import(state);
         else if (active_game >= 0 && state.state == COMPLETE) {
             static int saved_completed = -1;

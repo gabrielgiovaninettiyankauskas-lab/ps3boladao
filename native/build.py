@@ -62,8 +62,9 @@ def assets(build, package):
     draw = ImageDraw.Draw(icon)
     for y in range(176):
         draw.line((0, y, 319, y), fill=(13 + y // 7, 20 - y // 16, 40 + y // 5))
-    draw.line((25, 31, 82, 31, 61, 65, 109, 65, 52, 133, 69, 84, 40, 84, 25, 31),
-              fill='#50f7fe', width=5)
+    portrait = Image.open(ROOT.parent / 'site/assets/fundo-ps3.webp').convert('RGBA')
+    portrait.thumbnail((132, 176), Image.Resampling.LANCZOS)
+    icon.paste(portrait, (0, 176 - portrait.height), portrait)
     draw.text((121, 48), 'PS3', fill='#a4e9ff', font=ImageFont.load_default(size=25))
     draw.text((121, 77), 'BOLADÃO', fill='white', font=ImageFont.load_default(size=35))
     draw.text((122, 122), 'Seu PS3. Um novo nível.', fill='#9fa8e4',
@@ -95,16 +96,17 @@ def main():
     run(cross / 'powerpc64-ps3-elf-gcc.exe', '-std=gnu17', '-O2', '-Wall', '-Wextra',
         '-Werror', '-mcpu=cell', '-ffunction-sections', '-fdata-sections',
         '-Wl,--gc-sections', '-I', build, '-I', sdk / 'portlibs/ppu/include',
-        ROOT / 'main.c', ROOT / 'transfer.c', ROOT / 'library.c', '-L', sdk / 'portlibs/ppu/lib',
+        ROOT / 'main.c', ROOT / 'transfer.c', ROOT / 'library.c', ROOT / 'pkgi.c', ROOT / 'artwork.c',
+        '-L', sdk / 'portlibs/ppu/lib',
         '-Wl,--start-group', '-lfont3d', '-ltiny3d', '-lrsx', '-lgcm_sys',
         '-lio', '-lsysutil', '-lsysmodule', '-lhttp', '-lhttputil', '-lssl',
-        '-lnet', '-lfs_stub', '-lsha256', '-lrt', '-llv2', '-lm', '-Wl,--end-group', '-o', raw)
+        '-lnet', '-lfs_stub', '-lsha256', '-ljpgdec', '-lpng', '-lz', '-lrt', '-llv2', '-lm', '-Wl,--end-group', '-o', raw)
     run(cross / 'powerpc64-ps3-elf-strip.exe', raw, '-o', elf)
     run(bin_dir / 'sprxlinker.exe', elf)
     run(bin_dir / 'make_self_npdrm.exe', elf, package / 'USRDIR/EBOOT.BIN', CONTENT_ID)
     sfo = ElementTree.parse(bin_dir / 'sfo.xml')
     for field in ('APP_VER', 'VERSION'):
-        sfo.find(f"value[@name='{field}']").text = '03.00'
+        sfo.find(f"value[@name='{field}']").text = '04.00'
     template = build / 'sfo.xml'
     sfo.write(template, encoding='utf-8', xml_declaration=True)
     run(bin_dir / 'sfo.exe', '--title', 'PS3 BOLADÃO', '--appid', TITLE_ID,

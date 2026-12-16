@@ -34,3 +34,11 @@ O build gera primeiro o ELF e depois a estrutura do pacote. O SELF para ensaio n
 - Tiny3D e libfont3d, de Hermes. Bibliotecas gráficas empacotadas pelo SDK. Licença do PSL1GHT conforme o projeto Tiny3D. https://github.com/granberro/tiny3d
 - Pillow e Aileron Regular. Geração do ícone e dos glifos rasterizados. https://pillow.readthedocs.io/ e https://www.dotcolon.net/font/aileron
 - Backrooms: Fluorescent e Dirt Rich, de daedra000, e Nebulega, de Gadega. As páginas de publicação estão no catálogo.
+
+## Jogos do PKGi na prévia 0.4.0
+
+Atualize a lista no PKGi e reabra o Boladão. Em Jogos do PKGi, o app lê pkgi_games.txt e as entradas marcadas como jogo em pkgi.txt, com o formato local do PKGi. O limite é de 8.192 linhas de jogos antes da deduplicação. Escolhe uma versão por título, com prioridade aos links elegíveis e ao SHA-256 quando disponível.
+
+Use X para ver os detalhes. A capa do GameTDB é consultada pelo ID do título aberto, com limite de 384 KiB. A ausência de capa mantém um cartão legível. Em Meus jogos, a arte vem do ICON0.PNG do título já instalado no próprio console. Quadrado atualiza a lista de instalados.
+
+Links HTTPS diretos do catálogo local, marcados com o campo RAP vazio, podem usar a fila do Boladão. A instalação é confirmada no Gerenciador de Pacotes e o jogo abre pelo menu Jogo quando o console aceita o pacote. O Boladão não escreve na pasta do PKGi e não grava chaves ou licenças. Preserve o backup do GTA San Andreas antes do primeiro teste.

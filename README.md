@@ -31,3 +31,5 @@ Para atualizar o snapshot, execute `python3 scripts/import-wikidata.py` e, em se
 ## Antes de testar no PS3
 
 Faça uma cópia verificável do save do GTA San Andreas no perfil original. Consulte o roteiro em [Homologação em console](native/README.md#homologação-em-console) e o [tutorial oficial do Boladão](https://ps3boladao.netlify.app/#tutorial). A prévia 0.3.0 mantém downloads privados e prepara uma cópia com nome próprio para instalação pelo XMB.
+
+A prévia 0.4.0 acrescenta a aba Jogos do PKGi, as capas na ficha do jogo e os ícones dos títulos já instalados. [Release 0.4.0](https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao/releases/tag/v0.4.0-preview).

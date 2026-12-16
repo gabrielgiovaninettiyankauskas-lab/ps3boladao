@@ -28,6 +28,7 @@ uint64_t package_bytes(const Game *game, bool partial);
 int remove_partial(const Game *game);
 bool transfer_start(const Game *game);
 bool transfer_library(const char *url);
+bool transfer_cover(const char *url);
 bool transfer_export(const Game *game);
 bool installation_slot_free(const Game *game);
 void export_path(char *out, unsigned size, const Game *game);

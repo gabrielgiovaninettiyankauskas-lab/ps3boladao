@@ -24,6 +24,7 @@ static bool joinable;
 static atomic_bool stop;
 static Transfer progress;
 static char library_url[LIBRARY_URL];
+static bool cover_request;
 
 /* Exported by PS3DK libhttp. Older PSL1GHT-compatible headers omit it. */
 extern s32 httpResponseGetHeader(httpTransId tid, httpHeader *header, const char *name,
@@ -214,7 +215,8 @@ static void *download(void *argument)
         if (!installation_slot_free(game)) { value.code = 20; goto done; }
         snprintf(metadata, sizeof metadata, "%s/%s.resume", APP_DOWNLOADS, game->id);
         offset = resumable(game, temporary, metadata, etag, &original_total);
-    } else snprintf(temporary, sizeof temporary, "%s/library.incoming", APP_DATA);
+    } else snprintf(temporary, sizeof temporary, "%s/%s", APP_DATA,
+                    cover_request ? "cover.incoming.jpg" : "library.incoming");
     value.code = 1;
 
     if ((rc = sysModuleLoad(SYSMODULE_NET)) < 0) goto done;
@@ -279,7 +281,8 @@ static void *download(void *argument)
     }
     if (httpResponseGetContentLength(transaction, &value.total) < 0) value.total = 0;
     if (library) {
-        if (value.total > LIBRARY_BYTES) { value.code = 5; goto done; }
+        const uint32_t limit = cover_request ? 384 * 1024 : LIBRARY_BYTES;
+        if (value.total > limit) { value.code = 5; goto done; }
         if (!(output = fopen(temporary, "wb"))) { value.code = 10; goto done; }
         value.state = DOWNLOADING;
         publish(value);
@@ -288,7 +291,7 @@ static void *download(void *argument)
             if (atomic_load(&stop) ||
                 (rc = httpRecvResponse(transaction, buffer, sizeof buffer, &count)) < 0) goto done;
             if (!count) break;
-            if (count > sizeof buffer || value.received + count > LIBRARY_BYTES) {
+            if (count > sizeof buffer || value.received + count > limit) {
                 value.code = 5;
                 goto done;
             }
@@ -509,14 +512,18 @@ static bool start_worker(const Game *game, bool exporting)
 bool transfer_start(const Game *game) { return start_worker(game, false); }
 bool transfer_export(const Game *game) { return game && start_worker(game, true); }
 
-bool transfer_library(const char *url)
+static bool transfer_resource(const char *url, bool cover)
 {
     const Transfer previous = transfer_snapshot();
     if (previous.state == CONNECTING || previous.state == DOWNLOADING ||
         previous.state == EXPORTING || !library_https(url)) return false;
     memcpy(library_url, url, strlen(url) + 1);
+    cover_request = cover;
     return transfer_start(NULL);
 }
+
+bool transfer_library(const char *url) { return transfer_resource(url, false); }
+bool transfer_cover(const char *url) { return transfer_resource(url, true); }
 
 void transfer_pause(void)
 {
