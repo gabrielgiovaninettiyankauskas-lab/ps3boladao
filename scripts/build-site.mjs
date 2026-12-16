@@ -1,0 +1,47 @@
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+
+const repo = 'https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao';
+const canonical = 'https://ps3boladao.netlify.app';
+const source = new URL('../site/', import.meta.url);
+
+function productionOrigin(environment) {
+  const address = new URL(environment.SITE_ORIGIN || environment.URL || canonical);
+  if (address.protocol !== 'https:' || address.username || address.password ||
+      address.pathname !== '/' || address.search || address.hash) {
+    throw new Error('SITE_ORIGIN deve ser a origem HTTPS de produção');
+  }
+  return address.origin;
+}
+
+export async function build(output, env = process.env) {
+  const origin = productionOrigin(env);
+  const release = JSON.parse(await readFile(new URL('release.json', source), 'utf8'));
+  if (!/^v[0-9]+\.[0-9]+\.[0-9]+-preview$/.test(release.tag) ||
+      !/^PS3_BOLADAO_[\w-]+\.pkg$/.test(release.pkg) ||
+      !/^PS3_BOLADAO_[\w-]+\.zip$/.test(release.zip) ||
+      !/^[a-f0-9]{64}$/.test(release.sha256) || typeof release.public !== 'boolean') {
+    throw new Error('Metadados do pré-release inválidos');
+  }
+  const assets = repo + '/releases/download/' + release.tag + '/';
+  const download = release.public
+    ? `<a class="button primary" href="${assets}${release.pkg}">Baixar PKG gratuito ↓</a>
+       <a class="button outline" href="${assets}${release.zip}">ZIP completo ↓</a>`
+    : '<p>O PKG ainda aguarda publicação no GitHub Releases.</p>';
+  const checksum = release.public ? `<code>${release.sha256}</code>` : '';
+  await mkdir(output, { recursive: true });
+  await cp(new URL('assets/', source), new URL('assets/', output), { recursive: true });
+  const page = await readFile(new URL('index.html', source), 'utf8');
+  await writeFile(new URL('index.html', output), page.replaceAll('__ORIGIN__', origin)
+    .replaceAll('__REPO__', repo).replace('__DOWNLOAD__', download).replace('__CHECKSUM__', checksum));
+  await cp(new URL('404.html', source), new URL('404.html', output));
+  await writeFile(new URL('sitemap.xml', output),
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${origin}/</loc></url></urlset>\n`);
+  const preview = env.CONTEXT && env.CONTEXT !== 'production';
+  await writeFile(new URL('robots.txt', output),
+    preview ? 'User-agent: *\nDisallow: /\n' : `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  await build(new URL('../dist/', import.meta.url));
+}

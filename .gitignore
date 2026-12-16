@@ -1,0 +1,12 @@
+dist/
+node_modules/
+.netlify/
+.env
+.env.*
+native/build/
+__pycache__/
+*.pkg
+*.self
+*.elf
+*.zip
+*.pup

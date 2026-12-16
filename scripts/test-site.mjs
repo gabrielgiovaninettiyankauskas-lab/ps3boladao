@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { build } from './build-site.mjs';
+
+test('site, links internos, recursos, SEO, 404 e robots', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ps3boladao-'));
+  const output = pathToFileURL(dir + '/');
+  try {
+    await build(output, {SITE_ORIGIN: 'https://ps3boladao.netlify.app'});
+    const html = await readFile(new URL('index.html', output), 'utf8');
+    const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
+    assert.equal(new Set(ids).size, ids.length);
+    for (const [ , target ] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(ids.includes(target), target);
+    for (const [ , asset ] of html.matchAll(/(?:href|src)="\/(assets\/[^"]+)"/g)) await access(new URL(asset, output));
+    assert.match(html, /lang="pt-BR"/);
+    assert.match(html, /rel="canonical" href="https:\/\/ps3boladao\.netlify\.app\//);
+    assert.match(html, /aguardam homologação/);
+    assert.doesNotMatch(html, /__[A-Z]+__/);
+    assert.doesNotMatch(html, /<script(?! type="application\/ld\+json")/);
+    const schema = html.match(/<script type="application\/ld\+json">(.+)<\/script>/)[1];
+    assert.equal(JSON.parse(schema).operatingSystem, 'PlayStation 3');
+    assert.match(await readFile(new URL('404.html', output), 'utf8'), /noindex/);
+    assert.match(await readFile(new URL('robots.txt', output), 'utf8'), /Sitemap:/);
+    assert.match(await readFile(new URL('sitemap.xml', output), 'utf8'), /<loc>https:\/\/ps3boladao\.netlify\.app\//);
+    await build(output, {CONTEXT: 'deploy-preview'});
+    assert.match(await readFile(new URL('robots.txt', output), 'utf8'), /Disallow: \//);
+    await assert.rejects(build(output, {SITE_ORIGIN: 'https://site.netlify.app/path'}));
+  } finally {
+    await rm(dir, {recursive: true});
+  }
+});

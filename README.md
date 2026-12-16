@@ -1,0 +1,28 @@
+<p align="center"><img src="site/assets/social.png" alt="PS3 Boladão. Seu PS3. Um novo nível." width="850"></p>
+
+# PS3 Boladão
+
+[![Verificação do projeto](https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao/actions/workflows/validacao.yml/badge.svg)](https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao/actions/workflows/validacao.yml)
+
+Central homebrew gratuita para PlayStation 3. O aplicativo reúne um catálogo inicial de três jogos independentes, busca por nome, favoritos, downloads pela conexão do console e consulta ao espaço interno.
+
+## Versão 0.1
+
+O PKG da versão de teste foi compilado e inspecionado no Windows. Instalação, abertura, controle e rede aguardam homologação no PS3 em HEN e CFW. A galeria receberá capturas reais após a primeira execução confirmada.
+
+Durante o download, mantenha o app aberto. A limpeza do aplicativo remove arquivos parciais após confirmação. Para desinstalar um jogo já instalado, use o menu Jogo do PS3.
+
+- [Instruções para instalar, usar e compilar](native/README.md)
+- [Roteiro de teste no console](docs/homologacao.md)
+- [Revisão de segurança](docs/seguranca.md)
+- [Histórico](CHANGELOG.md)
+
+## Desenvolvimento
+
+O código nativo em C fica em `native/`. A compilação usa PS3DK v0.38.31, Python 3.12 e Pillow 12.3.0. O site estático fica em `site/` e usa Node 22 ou superior. Rode `npm run build` para gerar `dist/` e `npm test` para validar o HTML de produção.
+
+O projeto não precisa de segredos para publicar o site. A Netlify usa `netlify.toml` e o domínio HTTPS de produção para as URLs de indexação. O nome atual do domínio é confirmado no painel da Netlify.
+
+## Créditos
+
+PS3DK, PSL1GHT, Tiny3D e libfont3d fornecem as ferramentas e o runtime homebrew. Pillow e Aileron Regular foram usados para rasterizar a tipografia e o ícone do app. Cada item do catálogo aponta para a respectiva página de publicação. O projeto é independente da Sony.

@@ -1,0 +1,8 @@
+{
+  "name": "ps3boladao-site",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=22"},
+  "scripts": {"build": "node scripts/build-site.mjs", "test": "node --test scripts/test-site.mjs"}
+}
