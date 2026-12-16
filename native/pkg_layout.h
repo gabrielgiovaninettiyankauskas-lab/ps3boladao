@@ -61,6 +61,17 @@ static inline int pkg_matches_title(const unsigned char *header, size_t length, 
         !memcmp(header + 55, title, 9) && header[64] == '_');
 }
 
+/* Compare actual filesystem length, not truncated 32-bit offsets. */
+static inline uint64_t pkg_checked_size(const unsigned char *header, size_t length,
+                                        uint64_t actual, uint64_t expected,
+                                        const char *title)
+{
+    if (!actual || !title || pkg_payload_length(header, length) != actual ||
+        (expected && expected != actual) || !pkg_matches_title(header, length, title))
+        return 0;
+    return actual;
+}
+
 static inline int pkg_content_range(const char *header, uint64_t offset, uint64_t size)
 {
     char expected[92];
