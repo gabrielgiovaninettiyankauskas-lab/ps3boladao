@@ -1,5 +1,14 @@
 # Histórico
 
+## 0.4.2-preview
+
+- Inicialização determinística em 8 etapas na thread principal, sem thread de startup: cada etapa muda a cor de fundo, acende um bloco e grava uma linha sincronizada em `boot.log`, somente na pasta do próprio app (`BOLD00001/USRDIR`). Uma foto da tela ou o log identificam onde parou.
+- Alpha test e blend reativados depois de cada `tiny3d_Clear`, como no sample oficial do tiny3d; na 0.4.1 o Clear desligava os dois a cada frame.
+- Stack explícita de 512 KiB nas threads de download/exportação (o padrão do SDK é 64 KiB) e 1 MiB na thread principal; arrays de índices fora da pilha.
+- O menu abre mesmo sem rede, sem catálogo, com catálogo corrompido ou sem PKGi. Fonte de biblioteca acima de 512 títulos mantém os primeiros 512 em vez de ser descartada.
+- Testes de host com catálogos sintéticos de 100, 1000, 5000 e 10000 registros (PKGi trunca em 8192 e sinaliza), catálogo ausente e corrompido.
+- Aguardando confirmação em PS3 físico. A 0.4.1 continua publicada para rollback.
+
 ## 0.4.1-preview
 
 - A primeira tela é exibida antes da leitura do disco. O inventário local e o catálogo do PKGi são carregados em segundo plano.
