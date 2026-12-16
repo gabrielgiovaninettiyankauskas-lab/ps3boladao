@@ -198,9 +198,7 @@ static s32 verify_tls(s32 error, const sslCert certificates[], int count,
 
 static bool cover_art_url(const char *url)
 {
-    /* Unica excecao HTTP: arte publica de capa do GameTDB, sem
-       credencial, validada por tamanho e decodificacao JPEG/PNG.
-       Jogos e bibliotecas continuam HTTPS obrigatorio. */
+    /* Arte pública de capa é validada por tamanho e decodificação. */
     static const char https_prefix[] = "https://art.gametdb.com/ps3/cover/";
     static const char http_prefix[] = "http://art.gametdb.com/ps3/cover/";
     return url && (!strncmp(url, https_prefix, sizeof https_prefix - 1) ||
@@ -210,7 +208,8 @@ static bool cover_art_url(const char *url)
 static s32 allow_redirect(httpTransId id, const httpStatusLine *status,
                           const httpUri *from, const httpUri *to, void *data)
 {
-    (void)id; (void)status; (void)data;
+    (void)id; (void)status;
+    const Game *game = data;
     if (!to || !to->scheme || !to->hostname) return -1;
     if (cover_request) {
         if (strcmp(to->hostname, "art.gametdb.com") ||
@@ -219,6 +218,12 @@ static s32 allow_redirect(httpTransId id, const httpStatusLine *status,
         return from && from->hostname &&
                !strcmp(from->hostname, to->hostname) ? 0 : -1;
     }
+    if (game && library_psn_http(game->url) &&
+        library_psn_host(to->hostname, strlen(to->hostname)) &&
+        (!strcmp(to->scheme, "http") || !strcmp(to->scheme, "https")) &&
+        to->path && !strncmp(to->path, "/cdn/", 5) &&
+        (!to->port || to->port == (!strcmp(to->scheme, "http") ? 80 : 443)))
+        return 0;
     if (strcmp(to->scheme, "https")) return -1;
     if (from && from->hostname && !strcmp(from->hostname, to->hostname) &&
         from->port == to->port) return 0;
@@ -290,12 +295,12 @@ static void *download(void *argument)
     if ((rc = httpCreateClient(&client)) < 0) goto done;
     have_client = true;
     if ((rc = httpClientSetSslCallback(client, verify_tls, NULL)) < 0 ||
-        (rc = httpClientSetRedirectCallback(client, allow_redirect, NULL)) < 0 ||
+        (rc = httpClientSetRedirectCallback(client, allow_redirect, (void *)game)) < 0 ||
         (rc = httpClientSetAutoRedirect(client, 1)) < 0 ||
         (rc = httpClientSetConnTimeout(client, cover_request ? 2500000 : 8000000)) < 0 ||
         (rc = httpClientSetSendTimeout(client, 8000000)) < 0 ||
         (rc = httpClientSetRecvTimeout(client, cover_request ? 2500000 : 8000000)) < 0 ||
-        (rc = httpClientSetUserAgent(client, "PS3-BOLADAO/0.5.5")) < 0) goto done;
+        (rc = httpClientSetUserAgent(client, "PS3-BOLADAO/0.5.6")) < 0) goto done;
     httpUri uri;
     const char *url = library ? library_url : game->url;
     if ((rc = httpUtilParseUri(&uri, url, NULL, 0, &uri_size)) < 0) goto done;
@@ -562,6 +567,7 @@ static bool start_worker(const Game *game, bool exporting)
         pthread_join(thread, NULL);
         joinable = false;
     }
+    if (game) cover_request = false;
     atomic_store(&stop, false);
     publish((Transfer){.state = exporting ? EXPORTING : CONNECTING});
     /* O padrao do pthread neste SDK e 64 KiB; download/exportacao usam

@@ -19,6 +19,29 @@ bool library_https(const char *url)
     return true;
 }
 
+bool library_psn_host(const char *host, size_t length)
+{
+    static const char *const names[] = {
+        "zeus.dl.playstation.net", "ares.dl.playstation.net"
+    };
+    for (unsigned i = 0; i < sizeof names / sizeof names[0]; ++i)
+        if (length == strlen(names[i]) && !strncmp(host, names[i], length)) return true;
+    return false;
+}
+
+bool library_psn_http(const char *url)
+{
+    if (strncmp(url, "http://", 7)) return false;
+    const char *path = strchr(url + 7, '/');
+    if (!path || !library_psn_host(url + 7, (size_t)(path - url - 7)) ||
+        strncmp(path, "/cdn/", 5) || !path[5] || strlen(url) >= LIBRARY_URL)
+        return false;
+    for (const char *p = path; *p; ++p)
+        if ((unsigned char)*p <= 32 || (unsigned char)*p >= 127 ||
+            *p == '#' || *p == '\\') return false;
+    return true;
+}
+
 static bool safe_id(const char *s)
 {
     if (!*s || strlen(s) > 42) return false;

@@ -20,7 +20,7 @@ typedef struct {
     unsigned long bytes;   /* tamanho somado dos arquivos lidos */
     bool format_ok;        /* dbformat.txt legivel ou padrao assumido */
     unsigned rej_format, rej_type, rej_id, rej_name, rej_filtered; /* motivos */
-    unsigned installable; /* apos dedup: fila HTTPS com RAP vazio */
+    unsigned installable; /* apos dedup: URL compatível disponível */
     bool unknown_accepted; /* type 0 aceito por nao haver tipo 1 */
     char reason[72];       /* motivo dominante quando 0 jogos */
     char sample[110];      /* primeira linha mascarada, sem URL/chave */

@@ -51,7 +51,7 @@ static inline const char *boladao_cover_disc_id(const char *name,
     if (!strcasecmp(name, "Grand Theft Auto IV"))
         return usa ? "BLUS30127" : "BLES00229";
     if (!strcasecmp(name, "Far Cry 3"))
-        return usa ? "BLUS30991" : "BLES01133";
+        return usa ? "BLUS30687" : "BLES01138";
     /* Black Flag so com Assassin no nome: "Black Flag" sozinho nao
        pode casar outro jogo e trazer capa errada (foto 0.5.3). */
     if (boladao_name_contains(name, "Black Flag") &&
@@ -92,6 +92,18 @@ static inline bool boladao_cover_url(char *out, size_t capacity,
                                  "%s://art.gametdb.com/ps3/cover/%s/%s.jpg",
                                  scheme, lang, id);
     return written > 0 && (size_t)written < capacity;
+}
+
+static inline bool boladao_cover_next(char *out, size_t capacity,
+                                      unsigned *stage, const char *name,
+                                      const char *title_id, const char *region)
+{
+    while (*stage < BOLADAO_COVER_STAGES) {
+        if (boladao_cover_url(out, capacity, *stage, name, title_id, region))
+            return true;
+        ++*stage;
+    }
+    return false;
 }
 
 #endif

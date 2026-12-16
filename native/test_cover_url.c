@@ -23,7 +23,7 @@ int main(void)
     expect(0, "Far Cry 3", "NPUB31188", "USA",
            "https://art.gametdb.com/ps3/cover/US/NPUB31188.jpg");
     expect(2, "Far Cry 3", "NPEB01133", "EUR",
-           "https://art.gametdb.com/ps3/cover/EN/BLES01133.jpg");
+           "https://art.gametdb.com/ps3/cover/EN/BLES01138.jpg");
     expect(0, "Assassin's Creed IV: Black Flag", "NPUB31386", "USA",
            "https://art.gametdb.com/ps3/cover/US/NPUB31386.jpg");
     expect(2, "Assassin's Creed IV: Black Flag", "NPUB31386", "USA",
@@ -54,6 +54,12 @@ int main(void)
     assert(!boladao_cover_url(out, sizeof out, 0, "Far Cry 3", "", "USA"));
     assert(!strcmp(boladao_cover_language("JPN"), "JA"));
     assert(!strcmp(boladao_cover_language(NULL), "EN"));
+    unsigned next = 1;
+    assert(boladao_cover_next(out, sizeof out, &next, "God of War: Ascension", "BCUS98232", "USA"));
+    assert(next == 4 && !strcmp(out, "http://art.gametdb.com/ps3/cover/US/BCUS98232.jpg"));
+    next = 1;
+    assert(boladao_cover_next(out, sizeof out, &next, "Far Cry 3", "NPUB31188", "USA"));
+    assert(next == 2 && !strcmp(out, "https://art.gametdb.com/ps3/cover/US/BLUS30687.jpg"));
     puts("cover url: ok");
     return 0;
 }

@@ -453,12 +453,9 @@ static bool game_row(char **fields, unsigned count, const Format *format,
         for (unsigned i = 0; i < count; ++i)
             if (looks_like_url(fields[i])) { url = fields[i]; break; }
     }
-    /* Descoberta para todos; fila so com HTTPS direto e campo RAP
-       explicitamente vazio (regra do projeto, sem licencas). */
-    const bool rap_column = format->map[LICENSE] >= 0 &&
-                            (unsigned)format->map[LICENSE] < count;
-    if (rap_column && !*field(fields, count, format->map[LICENSE]) &&
-        library_https(url))
+    /* O catálogo informa onde o pacote está. A transferência do PKG
+       não lê, importa nem gera arquivos de ativação. */
+    if (library_https(url) || library_psn_http(url))
         strcpy(game->url, url);
     {
         /* Tamanho/checksum sao exibicao: valem mesmo sem fila. */

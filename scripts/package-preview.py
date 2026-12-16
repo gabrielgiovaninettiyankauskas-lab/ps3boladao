@@ -1,4 +1,4 @@
-"""Inspect and stage PS3 Boladão's 0.5.5 preview without publishing it."""
+"""Inspect and stage PS3 Boladão's 0.5.6 preview without publishing it."""
 import argparse
 import hashlib
 import os
@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "release-out"
 TITLE_ID = "BOLD00001"
 CONTENT_ID = "UP0001-BOLD00001_00-PS3BOLADAO000001"
-NAME = "PS3_BOLADAO_0_5_5_preview"
+NAME = "PS3_BOLADAO_0_5_6_preview"
 ROLLBACK_HASH = "ba778851da7ba6dc457dc3f73fdfea9b894c96f1e18bf4fe0e3fff7a302e5112"
 
 
@@ -41,7 +41,7 @@ def inspect(pkg, sdk):
         subprocess.run([str(tool), "-x", str(pkg)], cwd=directory, check=True)
         contents = Path(directory) / CONTENT_ID
         fields = sfo_fields((contents / "PARAM.SFO").read_bytes())
-        assert fields["TITLE_ID"] == TITLE_ID and fields["APP_VER"] == fields["VERSION"] == "04.15"
+        assert fields["TITLE_ID"] == TITLE_ID and fields["APP_VER"] == fields["VERSION"] == "04.16"
         assert (contents / "ICON0.PNG").read_bytes() == (ROOT / "native/build/package/ICON0.PNG").read_bytes()
         executable = contents / "USRDIR/EBOOT.BIN"
         assert executable.stat().st_size > 4096 and executable.read_bytes().startswith(b"SCE\0")
@@ -60,17 +60,17 @@ def main():
     shutil.copyfile(original, pkg)
     checksum = pkg.with_suffix(".sha256")
     checksum.write_text(f"{digest}  {pkg.name}\n", encoding="ascii")
-    archive = OUT / "PS3_BOLADAO_0_5_5_COMPLETO.zip"
+    archive = OUT / "PS3_BOLADAO_0_5_6_COMPLETO.zip"
     tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
         for file in (pkg, checksum):
             bundle.write(file, file.name)
         for relative in sorted(filter(None, tracked)):
             bundle.write(ROOT / relative, f"codigo-fonte/{relative}")
-        bundle.write(ROOT / "docs/instalar-055.md", "INSTALACAO_E_LIMITACOES.md")
-        bundle.write(ROOT / "docs/historico-055.txt", "LEIA-ME_HISTORICO_0.5.5.txt")
+        bundle.write(ROOT / "docs/instalar-056.md", "INSTALACAO_E_LIMITACOES.md")
+        bundle.write(ROOT / "docs/historico-056.txt", "LEIA-ME_HISTORICO_0.5.6.txt")
         if args.report:
-            bundle.write(args.report, "RELATORIO_TESTES_0.5.5.txt")
+            bundle.write(args.report, "RELATORIO_TESTES_0.5.6.txt")
         if args.rollback:
             previous = args.rollback.read_bytes()
             assert hashlib.sha256(previous).hexdigest() == ROLLBACK_HASH

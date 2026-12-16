@@ -137,7 +137,7 @@ static uint64_t free_bytes;
 static unsigned char *cover_memory;
 static const Game *cover_game[COVER_SLOTS];
 static char cover_slot_id[COVER_SLOTS][10];
-static char cover_request_id[10];
+static char cover_request_id[10], cover_ready_id[10];
 static bool cover_valid[COVER_SLOTS];
 static int online_requested = -1, online_ready = -1, online_attempted = -1;
 static unsigned char online_cover[COVER_BYTES];
@@ -155,7 +155,7 @@ static unsigned cover_next_frame; /* respiro entre buscas de capa */
    normalizando ~3 mil nomes x 64 ranks. */
 static signed char highlight_cache[GAME_COUNT];
 static unsigned list_generation = 1;
-static unsigned pkgi_installable;            /* fila HTTPS com RAP vazio */
+static unsigned pkgi_installable;            /* itens com endereço de pacote compatível */
 static char pkgi_found_dir[128];       /* onde o catalogo PKGi foi achado */
 static unsigned pkgi_searched;         /* pastas candidatas verificadas */
 static PkgiDiag pkgi_diag;
@@ -380,7 +380,7 @@ static bool cover(const Game *game, unsigned slot, float x, float y, float w, fl
     if (!cover_memory || slot >= COVER_SLOTS || !*game->title_id) return false;
     unsigned char *tile = cover_memory + slot * COVER_BYTES;
     /* Casamento capa<->jogo por TITLE ID: slot reutilizado nunca
-       desenha a capa do jogo anterior (foto 0.5.3). Cache .v054
+       desenha a capa do jogo anterior (foto 0.5.3). Cache .v056
        invalida o antigo, possivelmente trocado. */
     if (cover_game[slot] != game ||
         strcmp(cover_slot_id[slot], game->title_id)) {
@@ -389,7 +389,7 @@ static bool cover(const Game *game, unsigned slot, float x, float y, float w, fl
                  game->title_id);
         cover_valid[slot] = false;
         char name[128];
-        snprintf(name, sizeof name, "%s/covers/%s.v054.argb", APP_DATA, game->title_id);
+        snprintf(name, sizeof name, "%s/covers/%s.v056.argb", APP_DATA, game->title_id);
         FILE *file = fopen(name, "rb");
         cover_valid[slot] = file && fread(tile, 1, COVER_BYTES, file) == COVER_BYTES;
         if (file) fclose(file);
@@ -399,7 +399,7 @@ static bool cover(const Game *game, unsigned slot, float x, float y, float w, fl
         }
         if (!cover_valid[slot] && online_ready >= 0 &&
             game == &catalog[online_ready] &&
-            !strcmp(cover_request_id, game->title_id)) {
+            !strcmp(cover_ready_id, game->title_id)) {
             memcpy(tile, online_cover, COVER_BYTES);
             cover_valid[slot] = true;
         }
@@ -685,7 +685,7 @@ static void boot_header(void)
 {
     label_center(424, 58, 46, WHITE, "PS3 BOLADÃO");
     label_center(424, 112, 17, MUTED, "Seu PS3. Um novo nível.");
-    label(758, 34, 13, MUTED, "0.5.5");
+    label(758, 34, 13, MUTED, "0.5.6");
     panel(374, 140, 100, 2, CYAN, CYAN);
 }
 
@@ -1129,7 +1129,7 @@ static void nav(void)
         label(624, 42, 15, cpu_temp >= 75 || rsx_temp >= 75 ? WARNING : MUTED, temps);
     } else
         label(624, 42, 13, MUTED, "CPU/RSX: sem leitura");
-    label(758, 68, 13, MUTED, "0.5.5");
+    label(758, 68, 13, MUTED, "0.5.6");
 }
 
 static bool busy(Transfer state);
@@ -1209,8 +1209,7 @@ static int label_name_full(int x, int y, unsigned box_px, unsigned max_lines,
 }
 
 /* Botao de acao dentro da caixa: verde Jogar (instalado), simbolo de
-   instalar (seta + bandeja) quando baixavel, cadeado quando exige
-   licenca. */
+   baixar (seta + bandeja) quando há pacote na fonte. */
 static void action_button(int x, int y, int w, const Game *game)
 {
     const int h = 26;
@@ -1224,15 +1223,11 @@ static void action_button(int x, int y, int w, const Game *game)
         panel(x + 16, y + 5, 4, 9, CYAN, CYAN);
         tri(x + 11, y + 13, x + 25, y + 13, x + 18, y + 20, CYAN);
         panel(x + 11, y + 21, 14, 3, CYAN, CYAN);
-        label(x + 32, y + 6, 15, CYAN, "Instalar");
+        label(x + 32, y + 6, 15, CYAN, "Baixar");
     } else {
         panel(x, y, w, h, 0x2b3d5cff, 0x1b2c49ff);
         panel(x + 1, y + 1, w - 2, h - 2, 0x141c2eff, 0x111827ff);
-        panel(x + 13, y + 12, 12, 9, MUTED, MUTED);
-        panel(x + 15, y + 7, 8, 3, MUTED, MUTED);
-        panel(x + 15, y + 10, 2, 3, MUTED, MUTED);
-        panel(x + 21, y + 10, 2, 3, MUTED, MUTED);
-        label(x + 32, y + 6, 15, MUTED, "Licença");
+        label(x + 9, y + 6, 14, MUTED, "Sem link");
     }
 }
 
@@ -1422,7 +1417,7 @@ static void details(void)
                      v->lang == PKGI_LANG_PT ? "Português" :
                      v->lang == PKGI_LANG_EN ? "Provável inglês" : "Outro idioma",
                      v->region, size,
-                     *v->url ? "Download direto" : "Consulte no PKGi");
+                     *v->url ? "Disponível para baixar" : "Sem endereço de PKG");
             label(294, y + 2, 14, focus ? WHITE : LAVENDER, line);
             y += 26;
         }
@@ -1447,8 +1442,8 @@ static void details(void)
         snprintf(line, sizeof line, "PKG conferido (%s) | X: Instalar pacote no XMB", size);
         label(282, y + 6, 16, CYAN, line);
     } else if (!chosen_installable) {
-        label(282, y + 3, 15, WARNING, "Pacote indisponível para download direto.");
-        label(282, y + 22, 14, MUTED, "Consulte a origem e a licença desta versão no PKGi.");
+        label(282, y + 3, 15, WARNING, "Esta versão está sem endereço de pacote compatível.");
+        label(282, y + 22, 14, MUTED, "Escolha outra versão ou atualize o catálogo.");
     } else if (current || busy(state)) {
         bool queued = active_game == selected_game;
         for (unsigned i = 0; i < pending_count; ++i)
@@ -1806,7 +1801,7 @@ static const char *game_status(const Game *game, unsigned index)
 {
     (void)index;
     return game_installed(game) ? "Instalado" :
-           *game->url ? "Instalável" : "Consultar no PKGi";
+           *game->url ? "Para baixar" : "Sem link";
 }
 
 /* Miniatura com capa de verdade; sem capa ainda, iniciais do titulo
@@ -1988,12 +1983,9 @@ static void draw_results(const unsigned *indices, unsigned count)
         const int y = 172 + 47 * (int)(i - first);
         game_row(&catalog[indices[i]], indices[i], i - first,
                  42, y, 765, 45, i == selection, true);
-        visible[shown] = -1;
+        visible[shown] = indices[i] >= PKGI_FIRST ? (int)indices[i] : -1;
     }
-    /* Rede so para a linha focada; as demais usam cache em disco. */
-    visible[0] = indices[selection] >= PKGI_FIRST
-                 ? (int)indices[selection] : -1;
-    set_visible_covers(visible, 1);
+    set_visible_covers(visible, shown);
     set_cover_target(indices[selection] >= PKGI_FIRST
                      ? (int)indices[selection] : -1);
     {
@@ -2334,12 +2326,12 @@ static bool can_import(void)
     return false;
 }
 
-/* Cache negativo de capa: covers/<TITLE_ID>.miss054 evita buscar de novo
+/* Cache negativo de capa: covers/<TITLE_ID>.miss056 evita buscar de novo
    o que ja falhou (vale 7 dias; depois tenta outra vez). */
 static bool cover_miss_fresh(const Game *game)
 {
     char path[128];
-    snprintf(path, sizeof path, "%s/covers/%s.miss054", APP_DATA, game->title_id);
+    snprintf(path, sizeof path, "%s/covers/%s.miss056", APP_DATA, game->title_id);
     struct stat info;
     return !stat(path, &info) &&
            time(NULL) - info.st_mtim.tv_sec < 7 * 24 * 3600;
@@ -2348,7 +2340,7 @@ static void cover_miss_write(const Game *game)
 {
     mkdir(APP_DATA "/covers", 0777);
     char path[128];
-    snprintf(path, sizeof path, "%s/covers/%s.miss054", APP_DATA, game->title_id);
+    snprintf(path, sizeof path, "%s/covers/%s.miss056", APP_DATA, game->title_id);
     FILE *file = fopen(path, "wb");
     if (file) fclose(file);
 }
@@ -2363,30 +2355,31 @@ static void update_online_cover(Transfer state)
              artwork_png(APP_DATA "/cover.incoming.jpg", online_cover));
         if (decoded) {
             online_ready = online_requested;
+            memcpy(cover_ready_id, cover_request_id, sizeof cover_ready_id);
             mkdir(APP_DATA "/covers", 0777);
             char path[128];
-            snprintf(path, sizeof path, "%s/covers/%s.v054.argb", APP_DATA,
+            snprintf(path, sizeof path, "%s/covers/%s.v056.argb", APP_DATA,
                      catalog[online_requested].title_id);
             FILE *cache = fopen(path, "wb");
             if (cache) {
                 fwrite(online_cover, 1, COVER_BYTES, cache);
                 fclose(cache);
             }
-            snprintf(path, sizeof path, "%s/covers/%s.miss054", APP_DATA,
+            snprintf(path, sizeof path, "%s/covers/%s.miss056", APP_DATA,
                      catalog[online_requested].title_id);
             remove(path);
             memset(cover_game, 0, sizeof cover_game);
-    memset(cover_slot_id, 0, sizeof cover_slot_id);
+            memset(cover_slot_id, 0, sizeof cover_slot_id);
             cover_attempted[online_requested] = true;
             boot_log("capa ok: %s %s etapa=%u bytes=%llu",
                      catalog[online_requested].title_id,
                      catalog[online_requested].name, cover_stage,
                      (unsigned long long)state.received);
-        } else if (!cancelled && cover_stage + 1 < BOLADAO_COVER_STAGES &&
-                   boladao_cover_url((char[320]){0}, 320, cover_stage + 1,
-                                     catalog[online_requested].name,
-                                     catalog[online_requested].title_id,
-                                     catalog[online_requested].region)) {
+        } else if (!cancelled &&
+                   boladao_cover_next((char[320]){0}, 320, &(unsigned){cover_stage + 1},
+                                      catalog[online_requested].name,
+                                      catalog[online_requested].title_id,
+                                      catalog[online_requested].region)) {
             boot_log("capa falhou: %s %s etapa=%u codigo=%d detalhe=%d estado=%d",
                      catalog[online_requested].title_id,
                      catalog[online_requested].name, cover_stage,
@@ -2427,7 +2420,7 @@ static void update_online_cover(Transfer state)
             if (candidate < (int)PKGI_FIRST || cover_attempted[candidate] ||
                 online_ready == candidate) continue;
             char path[128];
-            snprintf(path, sizeof path, "%s/covers/%s.v054.argb", APP_DATA,
+            snprintf(path, sizeof path, "%s/covers/%s.v056.argb", APP_DATA,
                      catalog[candidate].title_id);
             struct stat info;
             if (!stat(path, &info) && info.st_size == COVER_BYTES) {
@@ -2452,7 +2445,7 @@ static void update_online_cover(Transfer state)
     {
         char path[128];
         struct stat info;
-        snprintf(path, sizeof path, "%s/covers/%s.v054.argb", APP_DATA,
+        snprintf(path, sizeof path, "%s/covers/%s.v056.argb", APP_DATA,
                  game->title_id);
         if (!stat(path, &info) && info.st_size == COVER_BYTES) {
             cover_attempted[target] = true;
@@ -2465,8 +2458,8 @@ static void update_online_cover(Transfer state)
     }
     if (cover_stage_game != target) { cover_stage = 0; cover_stage_game = target; }
     char url[320];
-    if (!boladao_cover_url(url, sizeof url, cover_stage, game->name,
-                           game->title_id, game->region)) {
+    if (!boladao_cover_next(url, sizeof url, &cover_stage, game->name,
+                            game->title_id, game->region)) {
         cover_attempted[target] = true;
         cover_miss_write(game);
         boot_log("capa sem etapa valida: %s %s etapa=%u", game->title_id,
@@ -2694,10 +2687,10 @@ static void on_input(unsigned primary, unsigned buttons)
             return;
         }
         if ((buttons & PAD_CTRL_CROSS) && !*game->url) {
-            snprintf(notice, sizeof notice, "Download indisponível para esta versão. Consulte a origem no PKGi.");
+            snprintf(notice, sizeof notice, "Sem endereço de PKG. Selecione outra versão.");
             return;
         }
-    if ((buttons & PAD_CTRL_CROSS) && !installation_slot_free(game)) {
+        if ((buttons & PAD_CTRL_CROSS) && !installation_slot_free(game)) {
             snprintf(notice, sizeof notice, "Identificador ocupado ou não verificável. Download bloqueado.");
             return;
         }
@@ -2922,7 +2915,7 @@ int main(void)
     FILE *welcome = NULL;
     const int video = tiny3d_Init(1024 * 1024);
     if (video < 0) return 1;
-    boot_log("PS3 BOLADAO 0.5.5-preview boot (log em buffer)");
+    boot_log("PS3 BOLADAO 0.5.6-preview boot (log em buffer)");
     boot_log("etapa 0 video: tiny3d_Init=%d", video);
     if (!boot_progress_to(0, 0, 1, "Ligando o vídeo")) goto shutdown;
     if (!boot_progress_to(0, 1, 1, "Vídeo pronto")) goto shutdown;

@@ -1,6 +1,7 @@
 #ifndef BOLADAO_LIBRARY_H
 #define BOLADAO_LIBRARY_H
 
+#include <stddef.h>
 #include "transfer.h"
 
 #define LIBRARY_LIMIT 512
@@ -19,5 +20,7 @@ typedef struct {
 } Library;
 
 bool library_https(const char *url);
+bool library_psn_host(const char *host, size_t length);
+bool library_psn_http(const char *url);
 bool library_read(const char *path, Library *result);
 #endif

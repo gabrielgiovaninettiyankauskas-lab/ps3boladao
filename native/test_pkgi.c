@@ -15,14 +15,18 @@ int main(int argc, char **argv)
     fputs("EP0001-ABCD00001_00-0000000000000000,1,Jogo A (EUR),,,https://example.org/a.pkg,175,\n"
           "UP0001-ABCD00002_00-0000000000000000,1,Jogo A (USA),,,https://example.org/b.pkg,175,\n"
           "UP0001-ABCD00003_00-0000000000000000,2,Complemento,,,https://example.org/c.pkg,175,\n"
-          "UP0001-ABCD00004_00-0000000000000000,1,Jogo B,,required,https://example.org/d.pkg,175,\n"
+          "UP0001-ABCD00004_00-0000000000000000,1,Jogo B,,required,http://zeus.dl.playstation.net/cdn/test.pkg,175,\n"
           "UP0001-BOLD00001_00-0000000000000000,1,Own App,,,https://example.org/e.pkg,175,\n", file);
     assert(fclose(file) == 0);
     bool truncated;
     assert(pkgi_read(argv[1], games, &truncated) == 2 && !truncated);
     assert(!strcmp(games[0].id, "ABCD00002") && !strcmp(games[0].local_id, "pkgi-abcd00002"));
     assert(!strcmp(games[0].url, "https://example.org/b.pkg") && games[0].bytes == 175);
-    assert(!*games[1].url);
+    assert(!strcmp(games[1].url, "http://zeus.dl.playstation.net/cdn/test.pkg"));
+    assert(library_psn_http("http://ares.dl.playstation.net/cdn/test.pkg"));
+    assert(!library_psn_http("http://zeus.dl.playstation.net.example/cdn/test.pkg"));
+    assert(!library_psn_http("http://zeus.dl.playstation.net/forged.pkg"));
+    assert(!library_psn_http("http://example.org/cdn/test.pkg"));
     /* Escalas sinteticas: 100, 1000, 5000 e 10000 registros.
        O teto do leitor e PKGI_LIMIT (8192); acima dele trunca e sinaliza. */
     const unsigned scales[] = {100, 1000, 5000, 10000};
@@ -64,7 +68,7 @@ int main(int argc, char **argv)
     fputs("Jogo C;UP0001-ABCD00005_00-0000000000000000;https://example.org/f.pkg;175\n", file);
     assert(fclose(file) == 0);
     assert(pkgi_read(argv[1], games, &truncated) == 1);
-    assert(!strcmp(games[0].name, "Jogo C") && !*games[0].url);
+    assert(!strcmp(games[0].name, "Jogo C") && *games[0].url);
 
     /* Variantes reais do PKGi: o arquivo do console do usuario e um
        pkgi.txt de 3932 linhas que o parser antigo zerava. */
@@ -126,7 +130,7 @@ int main(int argc, char **argv)
                 i % 2000, i % 2000, i);
     assert(fclose(file) == 0);
     assert(pkgi_read_diag(argv[1], games, &truncated, &diag) == 2000);
-    assert(diag.rows == 3932 && !*games[0].url);
+    assert(diag.rows == 3932 && *games[0].url);
 
     /* 6) Zero jogos com arquivo presente: motivo dominante e exemplo
           mascarado sem URL nem chave. */
@@ -185,10 +189,10 @@ int main(int argc, char **argv)
     assert(fclose(file) == 0);
     assert(pkgi_read_diag(argv[1], games, &truncated, &diag) == 3);
     assert(diag.rej_filtered == 2);
-    assert(diag.installable == 2);
+    assert(diag.installable == 3);
     /* ordem alfabetica do leitor: 1942, Far Cry 3, GTA V */
     assert(!strcmp(games[1].name, "Far Cry 3") && *games[1].url);
-    assert(!strcmp(games[2].name, "Grand Theft Auto V") && !*games[2].url);
+    assert(!strcmp(games[2].name, "Grand Theft Auto V") && *games[2].url);
     assert(games[2].bytes == 18790481920ULL);
     assert(!strcmp(games[2].region, "USA") && !strcmp(games[1].region, "EUR"));
     /* Idioma e variantes (0.5.4): PT instalavel vence, outra lingua
@@ -218,7 +222,7 @@ int main(int argc, char **argv)
         else ++other;
     }
     assert(pt == 1 && en == 1 && other == 1);
-    /* Jogo Z exige licenca: sem URL, nunca entra na fila. */
-    assert(!*games[1].url);
+    /* O metadado de RAP não altera o endereço do pacote. */
+    assert(*games[1].url);
     remove(path);
 }
