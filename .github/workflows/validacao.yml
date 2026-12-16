@@ -22,8 +22,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pkgi-test"
           cc -std=c17 -Wall -Wextra -Werror native/test_pkgi.c native/pkgi.c native/library.c -o "$RUNNER_TEMP/pkgi-reader"
           "$RUNNER_TEMP/pkgi-reader" "$RUNNER_TEMP/pkgi-test"
-      - name: Testar o mapa de porcentagem e codigos de erro da abertura
-        run: cc -std=c17 -Wall -Wextra -Werror native/test_boot.c -o "$RUNNER_TEMP/boot-test" && "$RUNNER_TEMP/boot-test"
+      - name: Testar acentos pt-BR e o mapa de porcentagem da abertura
+        run: |
+          cc -std=c17 -Wall -Wextra -Werror native/test_text.c -o "$RUNNER_TEMP/text-test" && "$RUNNER_TEMP/text-test"
+          cc -std=c17 -Wall -Wextra -Werror native/test_boot.c -o "$RUNNER_TEMP/boot-test" && "$RUNNER_TEMP/boot-test"
+          cc -std=c17 -Wall -Wextra -Werror native/test_search.c -o "$RUNNER_TEMP/search-test" && "$RUNNER_TEMP/search-test"
       - name: Testar a leitura do cabeçalho PKG
         run: cc -std=c17 -Wall -Wextra -Werror native/test_pkg_layout.c -o "$RUNNER_TEMP/pkg-test" && "$RUNNER_TEMP/pkg-test"
       - name: Testar bibliotecas usadas pelo console
@@ -32,7 +35,7 @@ jobs:
           "$RUNNER_TEMP/library-test" "$RUNNER_TEMP/pessoal.tsv" dist/bibliotecas/brewology.tsv dist/bibliotecas/ps3-world.tsv dist/bibliotecas/brewology.json dist/bibliotecas/ps3-world.json
       - name: Detectar arquivos locais acidentais
         run: |
-          if git ls-files | grep -Ev '^site/assets/downloads/PS3_BOLADAO_(preview|0_1_2_preview|0_2_0_preview|0_3_0_preview|0_4_0_preview|0_4_1_preview|0_4_2_preview|0_4_3_preview)\.pkg$' | grep -Ei '(^|/)(\.env($|\.)|node_modules/|\.netlify/)|\.(pem|p12|key|pup|pkg|self)$'; then
+          if git ls-files | grep -Ev '^site/assets/downloads/PS3_BOLADAO_(preview|0_1_2_preview|0_2_0_preview|0_3_0_preview|0_4_0_preview|0_4_1_preview|0_4_2_preview|0_4_3_preview|0_4_4_preview|0_4_5_preview|0_4_6_preview|0_4_7_preview|0_4_8_preview|0_4_9_preview|0_5_0_preview|0_5_1_preview)\.pkg$' | grep -Ei '(^|/)(\.env($|\.)|node_modules/|\.netlify/)|\.(pem|p12|key|pup|pkg|self)$'; then
             exit 1
           fi
   native:

@@ -1,40 +1,89 @@
-"""Check the installer produced by PS3DK and stage public release metadata."""
+"""Inspect and stage PS3 Boladão's 0.5.5 preview without publishing it."""
+import argparse
 import hashlib
-import json
-from pathlib import Path
 import os
+from pathlib import Path
+import shutil
 import struct
 import subprocess
 import tempfile
 import zipfile
 
-root = Path(__file__).resolve().parents[1]
-out = root / "release-out"
-pkg = out / "PS3_BOLADAO_preview.pkg"
-data = pkg.read_bytes()
-assert data[:4] == b"\x7fPKG" and struct.unpack_from(">Q", data, 24)[0] == len(data)
-checksum = hashlib.sha256(data).hexdigest()
-assert pkg.with_suffix(".sha256").read_text().split()[0] == checksum
-with tempfile.TemporaryDirectory() as work:
-    tool = Path(os.environ["PS3_SDK_PATH"]) / "bin/pkg.exe"
-    subprocess.run([str(tool), "-x", str(pkg)], cwd=work, check=True)
-    contents = Path(work) / "UP0001-BOLD00001_00-PS3BOLADAO000001"
-    assert b"04.03\0" in (contents / "PARAM.SFO").read_bytes()
-    assert (contents / "ICON0.PNG").read_bytes() == (root / "native/build/package/ICON0.PNG").read_bytes()
-    assert (contents / "USRDIR/EBOOT.BIN").read_bytes().startswith(b"SCE\0")
-    assert len(list((contents / "USRDIR/covers").glob("*.argb"))) >= 3
-versioned = out / "PS3_BOLADAO_0_4_3_preview.pkg"
-versioned.write_bytes(data)
-checksum_file = versioned.with_suffix(".sha256")
-checksum_file.write_text(f"{checksum}  {versioned.name}\n", encoding="ascii")
-archive = versioned.with_suffix(".zip")
-with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zip_out:
-    for file in (versioned, checksum_file, root / "README.md", root / "CHANGELOG.md"):
-        zip_out.write(file, file.name)
-    zip_out.write(root / "native/README.md", "GUIA_PS3.md")
-with zipfile.ZipFile(archive) as zipped:
-    assert zipped.testzip() is None and zipped.read(versioned.name) == data
-(root / "site/release.json").write_text(json.dumps({
-    "version": "0.4.3", "public": True, "tag": "v0.4.3-preview",
-    "pkg": versioned.name, "zip": archive.name, "sha256": checksum, "direct": True,
-}, indent=2) + "\n", encoding="utf-8")
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "release-out"
+TITLE_ID = "BOLD00001"
+CONTENT_ID = "UP0001-BOLD00001_00-PS3BOLADAO000001"
+NAME = "PS3_BOLADAO_0_5_5_preview"
+ROLLBACK_HASH = "ba778851da7ba6dc457dc3f73fdfea9b894c96f1e18bf4fe0e3fff7a302e5112"
+
+
+def sfo_fields(data):
+    magic, _, keys, values, count = struct.unpack_from("<4s4I", data)
+    assert magic == b"\0PSF" and 20 + count * 16 <= keys < values <= len(data)
+    fields = {}
+    for index in range(count):
+        key, kind, length, _, value = struct.unpack_from("<HHIII", data, 20 + index * 16)
+        if kind == 0x0204:
+            assert keys + key < values and values + value + length <= len(data)
+            name = data[keys + key:data.index(0, keys + key, values)].decode("ascii")
+            fields[name] = data[values + value:values + value + length].rstrip(b"\0").decode("utf-8")
+    return fields
+
+
+def inspect(pkg, sdk):
+    data = pkg.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    assert data[:4] == b"\x7fPKG" and struct.unpack_from(">Q", data, 24)[0] == len(data)
+    assert data[48:96].split(b"\0")[0].decode("ascii") == CONTENT_ID
+    assert pkg.with_suffix(".sha256").read_text(encoding="ascii").split()[0] == digest
+    tool = sdk / "bin" / ("pkg.exe" if os.name == "nt" else "pkg")
+    with tempfile.TemporaryDirectory() as directory:
+        subprocess.run([str(tool), "-x", str(pkg)], cwd=directory, check=True)
+        contents = Path(directory) / CONTENT_ID
+        fields = sfo_fields((contents / "PARAM.SFO").read_bytes())
+        assert fields["TITLE_ID"] == TITLE_ID and fields["APP_VER"] == fields["VERSION"] == "04.15"
+        assert (contents / "ICON0.PNG").read_bytes() == (ROOT / "native/build/package/ICON0.PNG").read_bytes()
+        executable = contents / "USRDIR/EBOOT.BIN"
+        assert executable.stat().st_size > 4096 and executable.read_bytes().startswith(b"SCE\0")
+        assert not list((contents / "USRDIR/covers").glob("*.argb"))
+    return digest
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--rollback", type=Path)
+    parser.add_argument("--report", type=Path)
+    args = parser.parse_args()
+    original = OUT / "PS3_BOLADAO_preview.pkg"
+    digest = inspect(original, Path(os.environ["PS3_SDK_PATH"]).resolve(strict=True))
+    pkg = OUT / f"{NAME}.pkg"
+    shutil.copyfile(original, pkg)
+    checksum = pkg.with_suffix(".sha256")
+    checksum.write_text(f"{digest}  {pkg.name}\n", encoding="ascii")
+    archive = OUT / "PS3_BOLADAO_0_5_5_COMPLETO.zip"
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+        for file in (pkg, checksum):
+            bundle.write(file, file.name)
+        for relative in sorted(filter(None, tracked)):
+            bundle.write(ROOT / relative, f"codigo-fonte/{relative}")
+        bundle.write(ROOT / "docs/instalar-055.md", "INSTALACAO_E_LIMITACOES.md")
+        bundle.write(ROOT / "docs/historico-055.txt", "LEIA-ME_HISTORICO_0.5.5.txt")
+        if args.report:
+            bundle.write(args.report, "RELATORIO_TESTES_0.5.5.txt")
+        if args.rollback:
+            previous = args.rollback.read_bytes()
+            assert hashlib.sha256(previous).hexdigest() == ROLLBACK_HASH
+            bundle.writestr(f"rollback/{args.rollback.name}", previous)
+            bundle.writestr(
+                f"rollback/{args.rollback.stem}.sha256",
+                f"{ROLLBACK_HASH}  {args.rollback.name}\n",
+            )
+    with zipfile.ZipFile(archive) as bundle:
+        assert bundle.testzip() is None
+        assert hashlib.sha256(bundle.read(pkg.name)).hexdigest() == digest
+    print(f"{pkg.name} | {pkg.stat().st_size} bytes | SHA-256 {digest}")
+
+
+if __name__ == "__main__":
+    main()

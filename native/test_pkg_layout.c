@@ -31,6 +31,11 @@ int main(void)
     assert(!pkg_content_range("bytes 96-250/256", 96, 256));
     assert(!pkg_content_range("bytes 96-255/257", 96, 256));
     assert(!pkg_content_range("bytes 256-255/256", 256, 256));
+    assert(pkg_protected_title("NPUB31790", "título sem nome"));
+    assert(pkg_protected_title("NPUD20946", ""));
+    assert(pkg_protected_title("ABCD12345", "GTA: San-Andreas (PS2)"));
+    assert(pkg_protected_title("BOLD00001", NULL));
+    assert(!pkg_protected_title("NPUB12345", "Grand Theft Auto IV"));
     const uint64_t big = 9ULL << 30;
     assert(pkg_space_needed(big, 0) == 2 * big + PKG_RESERVE);
     assert(pkg_space_needed(big, big / 2) == big + big / 2 + PKG_RESERVE);

@@ -51,11 +51,16 @@ void export_path(char *out, unsigned size, const Game *game)
     snprintf(out, size, "%s/BOLD00001-%s-%s.pkg", PACKAGES, game->title_id, game->id);
 }
 
+bool protected_game(const Game *game)
+{
+    return pkg_protected_title(game->title_id, game->name);
+}
+
 bool installation_slot_free(const Game *game)
 {
     const char *id = game->title_id;
     if (!id || strlen(id) != 9 || strspn(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != 9 ||
-        !strcmp(id, "BOLD00001")) return false;
+        protected_game(game)) return false;
     char target[48];
     struct stat info;
     if (stat("/dev_hdd0/game", &info) || !S_ISDIR(info.st_mode)) return false;
@@ -85,11 +90,9 @@ static bool hash_matches(const Game *game, const char *file)
     return true;
 }
 
-uint64_t package_bytes(const Game *game, bool partial)
+static uint64_t file_bytes(const Game *game, const char *file, bool partial)
 {
-    char file[160];
     struct stat info;
-    path(file, sizeof file, game, partial);
     if (stat(file, &info) || !S_ISREG(info.st_mode) || info.st_size <= 0) return 0;
     if (partial) return (uint64_t)info.st_size;
     FILE *input = fopen(file, "rb");
@@ -101,6 +104,21 @@ uint64_t package_bytes(const Game *game, bool partial)
         (!game->expected_size || game->expected_size == (uint64_t)info.st_size) &&
         pkg_matches_title(header, count, game->title_id)
         ? (uint64_t)info.st_size : 0;
+}
+
+uint64_t package_bytes(const Game *game, bool partial)
+{
+    char file[160];
+    path(file, sizeof file, game, partial);
+    return file_bytes(game, file, partial);
+}
+
+bool exported_package(const Game *game)
+{
+    char file[160];
+    export_path(file, sizeof file, game);
+    const uint64_t bytes = package_bytes(game, false);
+    return bytes && file_bytes(game, file, false) == bytes;
 }
 
 int remove_partial(const Game *game)
@@ -178,12 +196,30 @@ static s32 verify_tls(s32 error, const sslCert certificates[], int count,
     return error == 0 ? 0 : -1;
 }
 
+static bool cover_art_url(const char *url)
+{
+    /* Unica excecao HTTP: arte publica de capa do GameTDB, sem
+       credencial, validada por tamanho e decodificacao JPEG/PNG.
+       Jogos e bibliotecas continuam HTTPS obrigatorio. */
+    static const char https_prefix[] = "https://art.gametdb.com/ps3/cover/";
+    static const char http_prefix[] = "http://art.gametdb.com/ps3/cover/";
+    return url && (!strncmp(url, https_prefix, sizeof https_prefix - 1) ||
+                   !strncmp(url, http_prefix, sizeof http_prefix - 1));
+}
+
 static s32 allow_redirect(httpTransId id, const httpStatusLine *status,
                           const httpUri *from, const httpUri *to, void *data)
 {
     (void)id; (void)status; (void)data;
-    if (!to || !to->scheme || strcmp(to->scheme, "https") || !to->hostname)
-        return -1;
+    if (!to || !to->scheme || !to->hostname) return -1;
+    if (cover_request) {
+        if (strcmp(to->hostname, "art.gametdb.com") ||
+            (strcmp(to->scheme, "https") && strcmp(to->scheme, "http")))
+            return -1;
+        return from && from->hostname &&
+               !strcmp(from->hostname, to->hostname) ? 0 : -1;
+    }
+    if (strcmp(to->scheme, "https")) return -1;
     if (from && from->hostname && !strcmp(from->hostname, to->hostname) &&
         from->port == to->port) return 0;
     return strcmp(to->hostname, "store.brewology.com") &&
@@ -214,7 +250,15 @@ static void *download(void *argument)
         path(destination, sizeof destination, game, false);
         if (!installation_slot_free(game)) { value.code = 20; goto done; }
         snprintf(metadata, sizeof metadata, "%s/%s.resume", APP_DOWNLOADS, game->id);
+        const uint64_t finished = file_bytes(game, temporary, false);
+        if (finished) {
+            value.received = value.total = finished;
+            goto verify;
+        }
         offset = resumable(game, temporary, metadata, etag, &original_total);
+        value.received = offset;
+        value.total = original_total;
+        if (!offset && package_bytes(game, true)) { value.code = 24; goto done; }
     } else snprintf(temporary, sizeof temporary, "%s/%s", APP_DATA,
                     cover_request ? "cover.incoming.jpg" : "library.incoming");
     value.code = 1;
@@ -248,10 +292,10 @@ static void *download(void *argument)
     if ((rc = httpClientSetSslCallback(client, verify_tls, NULL)) < 0 ||
         (rc = httpClientSetRedirectCallback(client, allow_redirect, NULL)) < 0 ||
         (rc = httpClientSetAutoRedirect(client, 1)) < 0 ||
-        (rc = httpClientSetConnTimeout(client, 8000000)) < 0 ||
+        (rc = httpClientSetConnTimeout(client, cover_request ? 2500000 : 8000000)) < 0 ||
         (rc = httpClientSetSendTimeout(client, 8000000)) < 0 ||
-        (rc = httpClientSetRecvTimeout(client, 8000000)) < 0 ||
-        (rc = httpClientSetUserAgent(client, "PS3-BOLADAO/0.1.4")) < 0) goto done;
+        (rc = httpClientSetRecvTimeout(client, cover_request ? 2500000 : 8000000)) < 0 ||
+        (rc = httpClientSetUserAgent(client, "PS3-BOLADAO/0.5.5")) < 0) goto done;
     httpUri uri;
     const char *url = library ? library_url : game->url;
     if ((rc = httpUtilParseUri(&uri, url, NULL, 0, &uri_size)) < 0) goto done;
@@ -279,9 +323,10 @@ static void *download(void *argument)
         value.code = status == 404 || status == 410 ? 21 : 2;
         goto done;
     }
+    if (offset && status == 200) { value.code = 24; goto done; }
     if (httpResponseGetContentLength(transaction, &value.total) < 0) value.total = 0;
     if (library) {
-        const uint32_t limit = cover_request ? 384 * 1024 : LIBRARY_BYTES;
+        const uint32_t limit = cover_request ? 256 * 1024 : LIBRARY_BYTES;
         if (value.total > limit) { value.code = 5; goto done; }
         if (!(output = fopen(temporary, "wb"))) { value.code = 10; goto done; }
         value.state = DOWNLOADING;
@@ -354,7 +399,7 @@ static void *download(void *argument)
     while (!atomic_load(&stop)) {
         uint32_t count = 0;
         if ((rc = httpRecvResponse(transaction, buffer, sizeof buffer, &count)) < 0) goto done;
-        if (!count) break;
+        if (!count || atomic_load(&stop)) break;
         if (count > sizeof buffer || value.received + count > PKG_SIZE_LIMIT ||
             (value.total && value.received + count > value.total)) {
             value.code = 5;
@@ -411,7 +456,12 @@ static void *download(void *argument)
     rc = fclose(output);
     output = NULL;
     if (rc) { value.code = 10; goto done; }
+verify:
+    value.state = VERIFYING;
+    value.speed = 0;
+    publish(value);
     if (!hash_matches(game, temporary)) { value.code = 23; goto done; }
+    if (atomic_load(&stop)) goto done;
     if (rename(temporary, destination)) { value.code = 10; goto done; }
     unlink(metadata);
     value.code = 0;
@@ -441,13 +491,19 @@ static void *export_package(void *argument)
 {
     const Game *game = argument;
     Transfer value = {.state = EXPORTING, .code = 10};
-    char input[160], output[160], buffer[32768];
+    char input[160], output[160], staging[192], buffer[32768];
     FILE *source = NULL;
     bool created = false;
     int destination = -1;
     if (!installation_slot_free(game)) { value.code = 20; goto done; }
     value.total = package_bytes(game, false);
     if (!value.total) { value.code = 17; goto done; }
+    if (exported_package(game)) {
+        value.received = value.total;
+        value.state = EXPORTED;
+        value.code = 0;
+        goto done;
+    }
     uint64_t free_bytes;
     if (!storage_free(&free_bytes)) goto done;
     const uint64_t needed = pkg_space_needed(value.total, 0);
@@ -458,11 +514,14 @@ static void *export_package(void *argument)
     }
     path(input, sizeof input, game, false);
     export_path(output, sizeof output, game);
+    struct stat existing;
+    if (!stat(output, &existing) || errno != ENOENT) { value.code = 22; goto done; }
     if (!hash_matches(game, input)) { value.code = 23; goto done; }
     source = fopen(input, "rb");
     if (!source) goto done;
     mkdir(PACKAGES, 0775);
-    destination = open(output, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    snprintf(staging, sizeof staging, "%s/%s.export.part", APP_DOWNLOADS, game->id);
+    destination = open(staging, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (destination < 0) {
         if (errno == EEXIST) value.code = 22;
         goto done;
@@ -477,13 +536,17 @@ static void *export_package(void *argument)
     }
     const int closed = close(destination);
     if (!closed && value.received == value.total && !atomic_load(&stop)) {
-        value.state = EXPORTED;
-        value.code = 0;
+        if (!installation_slot_free(game)) value.code = 20;
+        else if (!stat(output, &existing) || errno != ENOENT) value.code = 22;
+        else if (!rename(staging, output)) {
+            value.state = EXPORTED;
+            value.code = 0;
+        }
     }
 done:
     if (source) fclose(source);
     if (value.state != EXPORTED) {
-        if (created) unlink(output);
+        if (created) unlink(staging);
         value.state = FAILED;
     }
     publish(value);
@@ -493,7 +556,8 @@ done:
 static bool start_worker(const Game *game, bool exporting)
 {
     const Transfer previous = transfer_snapshot();
-    if (previous.state == CONNECTING || previous.state == DOWNLOADING || previous.state == EXPORTING) return false;
+    if (previous.state == CONNECTING || previous.state == DOWNLOADING ||
+        previous.state == VERIFYING || previous.state == EXPORTING) return false;
     if (joinable) {
         pthread_join(thread, NULL);
         joinable = false;
@@ -524,7 +588,8 @@ static bool transfer_resource(const char *url, bool cover)
 {
     const Transfer previous = transfer_snapshot();
     if (previous.state == CONNECTING || previous.state == DOWNLOADING ||
-        previous.state == EXPORTING || !library_https(url)) return false;
+        previous.state == VERIFYING || previous.state == EXPORTING ||
+        !(cover ? cover_art_url(url) : library_https(url))) return false;
     memcpy(library_url, url, strlen(url) + 1);
     cover_request = cover;
     return transfer_start(NULL);

@@ -9,7 +9,6 @@ from xml.etree import ElementTree
 
 from PIL import Image, ImageDraw, ImageFont
 
-from validar_catalogo import validate
 
 ROOT = Path(__file__).resolve().parent
 TITLE_ID = "BOLD00001"
@@ -17,44 +16,48 @@ CONTENT_ID = "UP0001-BOLD00001_00-PS3BOLADAO000001"
 
 
 def assets(build, package):
-    catalog = validate((ROOT / 'catalogo-inicial.json').read_bytes())
+    # 0.5.4: sem jogos iniciais embutidos nem capas deles no pacote.
+    # catalog.h fica vazio; a vitrine vem do catalogo lido no console.
+    (build / 'catalog.h').write_text('', encoding='utf-8')
     literal = lambda value: json.dumps(value, ensure_ascii=False)
-    items = ['{' + ', '.join(literal(item.get(key) or '') for key in (
-        'id', 'title_id', 'name', 'author', 'category', 'description', 'version',
-        'download_url', 'source_url', 'notice',
-    )) + f', {item.get("download_size_bytes") or 0}ULL, "ALL", {literal(item.get("sha256") or "")}' + '}' for item in catalog]
-    (build / 'catalog.h').write_text(',\n'.join(items), encoding='utf-8')
     commercial = json.loads((ROOT.parent / 'site/catalogo-comercial.json').read_text(encoding='utf-8'))
     entries = [
         '{' + literal(item['id']) + ',' + literal(item['name']) + '}'
         for item in commercial['items']
     ]
     (build / 'commercial.h').write_text(',\n'.join(entries), encoding='utf-8')
-    artwork = ROOT.parent / 'site/assets/catalogo'
     covers = package / 'USRDIR/covers'
     covers.mkdir(exist_ok=True)
-    for item in catalog:
-        title = item.get('title_id')
-        if not title:
-            continue
-        icon_path = artwork / (title + '.png')
-        if not icon_path.is_file():
-            continue
-        with Image.open(icon_path) as image:
-            image = image.convert('RGBA')
-            image.thumbnail((160, 88), Image.Resampling.LANCZOS)
-            tile = Image.new('RGBA', (160, 88), (17, 25, 50, 255))
-            tile.alpha_composite(image, ((160-image.width)//2, (88-image.height)//2))
-            red, green, blue, alpha = tile.split()
-            (covers / (title + '.argb')).write_bytes(
-                Image.merge('RGBA', (alpha, red, green, blue)).tobytes())
-    font = ImageFont.load_default(size=23)
+    for stale in covers.glob('*.argb'):
+        stale.unlink()
+    # Fonte vendorada com cobertura Latin-1 real: a fonte padrao do Pillow
+    # (Aileron) nao tem glifos acentuados e desenhava caixinhas .notdef
+    # identicas para Ã/ç/õ/etc. (defeito visto na foto fisica da 0.4.7).
+    # 0.5.4: Noto Sans SemiBold LARGA (a Condensed ficou feia/estreita na
+    # TV, pedido do usuario), subset Latin-1 (OFL, ver assets/OFL.txt),
+    # celula 24x36 renderizada em 26px, baseline em y=28: glifo claro,
+    # peso adequado e respiro dentro da celula.
+    font_path = ROOT / 'assets/NotoSans-SemiBold-latin.ttf'
+    font = ImageFont.truetype(str(font_path), size=26)
+    rendered = {}
     glyphs = bytearray()
     for code in range(32, 256):
-        glyph = Image.new('L', (16, 32))
+        glyph = Image.new('L', (24, 36))
         glyph_draw = ImageDraw.Draw(glyph)
-        glyph_draw.text((8, 23), chr(code), font=font, anchor='ms', fill=255)
-        glyphs.extend(glyph.tobytes())
+        glyph_draw.text((12, 28), chr(code), font=font, anchor='ms', fill=255)
+        rendered[code] = glyph.tobytes()
+        glyphs.extend(rendered[code])
+    # Trava de regressao: acentos pt-BR precisam ser glifos reais,
+    # distintos entre si e da caixinha .notdef.
+    probe = Image.new('L', (24, 36))
+    ImageDraw.Draw(probe).text((12, 28), '\ufffd', font=font, anchor='ms', fill=255)
+    notdef = probe.tobytes()
+    for char in 'ÃÕÇÁÉÍÓÚÂÊÔÀÜãõçáéíóúâêôàü':
+        bitmap = rendered[ord(char)]
+        if sum(1 for v in bitmap if v) < 20 or bitmap == notdef:
+            raise SystemExit(f'glifo acentuado ausente na fonte: {char!r}')
+    if len({rendered[ord(c)] for c in 'ÃÕÇÁÉÍÓÚ'}) != 8:
+        raise SystemExit('glifos acentuados maiusculos nao sao distintos')
     with (build / 'font.h').open('w', encoding='ascii') as file:
         for start in range(0, len(glyphs), 32):
             file.write(','.join(str(v) for v in glyphs[start:start + 32]) + ',\n')
@@ -65,10 +68,10 @@ def assets(build, package):
     portrait = Image.open(ROOT.parent / 'site/assets/fundo-ps3.webp').convert('RGBA')
     portrait.thumbnail((132, 176), Image.Resampling.LANCZOS)
     icon.paste(portrait, (0, 176 - portrait.height), portrait)
-    draw.text((121, 48), 'PS3', fill='#a4e9ff', font=ImageFont.load_default(size=25))
-    draw.text((121, 77), 'BOLADAO', fill='white', font=ImageFont.load_default(size=35))
+    draw.text((121, 48), 'PS3', fill='#a4e9ff', font=ImageFont.truetype(str(font_path), size=25))
+    draw.text((121, 77), 'BOLADÃO', fill='white', font=ImageFont.truetype(str(font_path), size=35))
     draw.text((122, 122), 'Jogos no PS3', fill='#9fa8e4',
-              font=ImageFont.load_default(size=12))
+              font=ImageFont.truetype(str(font_path), size=14))
     icon.save(package / 'ICON0.PNG')
 
 
@@ -91,30 +94,49 @@ def main():
         subprocess.run([str(executable), *map(str, arguments)], env=env, check=True)
 
     raw, elf = build / 'boladao.raw.elf', build / 'boladao.elf'
+    exe = '.exe' if os.name == 'nt' else ''
     bin_dir = sdk / 'bin'
     cross = sdk / 'ppu/bin'
-    run(cross / 'powerpc64-ps3-elf-gcc.exe', '-std=gnu17', '-O2', '-Wall', '-Wextra',
+    # tiny3d/libfont sao compilados da fonte vendorada em native/tiny3d
+    # (correcao de stores desalinhados no buffer de vertices do RSX);
+    # a libtiny3d.a pre-compilada do PS3DK v0.38.31 congela o PS3 real
+    # no primeiro quad. Ver native/tiny3d/README.md.
+    tiny3d = ROOT / 'tiny3d'
+    tiny3d_sources = sorted((tiny3d / 'source').glob('*.c')) + [
+        tiny3d / 'source/vshader_text_normal.vcg.S', tiny3d / 'libfont/libfont.c']
+    tiny3d_objects = []
+    for source in tiny3d_sources:
+        obj = build / ('tiny3d-' + source.name.rsplit('.', 1)[0] + '.o')
+        run(cross / ('powerpc64-ps3-elf-gcc' + exe), '-std=gnu17', '-O2', '-w',
+            '-mcpu=cell', '-mstrict-align', '-ffunction-sections', '-fdata-sections',
+            '-fgnu89-inline', '-DBIGENDIAN', '-fno-strict-aliasing',
+            '-I', tiny3d / 'include', '-I', tiny3d / 'libfont', '-I', tiny3d / 'source',
+            '-I', sdk / 'portlibs/ppu/include', '-c', source, '-o', obj)
+        tiny3d_objects.append(obj)
+    run(cross / ('powerpc64-ps3-elf-gcc' + exe), '-std=gnu17', '-O2', '-Wall', '-Wextra',
         '-Werror', '-mcpu=cell', '-mstrict-align', '-ffunction-sections', '-fdata-sections',
-        '-Wl,--gc-sections', '-I', build, '-I', sdk / 'portlibs/ppu/include',
+        '-Wl,--gc-sections', '-I', build, '-I', tiny3d / 'include', '-I', tiny3d / 'libfont',
+        '-I', sdk / 'portlibs/ppu/include',
         ROOT / 'main.c', ROOT / 'transfer.c', ROOT / 'library.c', ROOT / 'pkgi.c', ROOT / 'artwork.c',
+        *tiny3d_objects,
         '-L', sdk / 'portlibs/ppu/lib',
-        '-Wl,--start-group', '-lfont3d', '-ltiny3d', '-lrsx', '-lgcm_sys',
+        '-Wl,--start-group', '-lrsx', '-lgcm_sys',
         '-lio', '-lsysutil', '-lsysmodule', '-lhttp', '-lhttputil', '-lssl',
         '-lnet', '-lfs_stub', '-lsha256', '-ljpgdec', '-lpng', '-lz', '-lrt', '-llv2', '-lm', '-Wl,--end-group', '-o', raw)
-    run(cross / 'powerpc64-ps3-elf-strip.exe', raw, '-o', elf)
-    run(bin_dir / 'sprxlinker.exe', elf)
-    run(bin_dir / 'make_self_npdrm.exe', elf, package / 'USRDIR/EBOOT.BIN', CONTENT_ID)
+    run(cross / ('powerpc64-ps3-elf-strip' + exe), raw, '-o', elf)
+    run(bin_dir / ('sprxlinker' + exe), elf)
+    run(bin_dir / ('make_self_npdrm' + exe), elf, package / 'USRDIR/EBOOT.BIN', CONTENT_ID)
     sfo = ElementTree.parse(bin_dir / 'sfo.xml')
     for field in ('APP_VER', 'VERSION'):
-        sfo.find(f"value[@name='{field}']").text = '04.03'
+        sfo.find(f"value[@name='{field}']").text = '04.15'
     template = build / 'sfo.xml'
     sfo.write(template, encoding='utf-8', xml_declaration=True)
-    run(bin_dir / 'sfo.exe', '--title', 'PS3 BOLADÃO', '--appid', TITLE_ID,
+    run(bin_dir / ('sfo' + exe), '--title', 'PS3 BOLADÃO', '--appid', TITLE_ID,
         '-f', template, package / 'PARAM.SFO')
     pkg = output / 'PS3_BOLADAO_preview.pkg'
-    run(bin_dir / 'pkg.exe', '--contentid=' + CONTENT_ID, str(package) + '/', pkg)
-    run(bin_dir / 'pkg.exe', '-l', pkg)
-    run(bin_dir / 'fself.exe', elf, build / 'boladao.fake.self')
+    run(bin_dir / ('pkg' + exe), '--contentid=' + CONTENT_ID, str(package) + '/', pkg)
+    run(bin_dir / ('pkg' + exe), '-l', pkg)
+    run(bin_dir / ('fself' + exe), elf, build / 'boladao.fake.self')
     digest = hashlib.sha256(pkg.read_bytes()).hexdigest()
     pkg.with_suffix('.sha256').write_text(f'{digest}  {pkg.name}\n', encoding='ascii')
 

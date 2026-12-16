@@ -1,0 +1,399 @@
+================================================================================
+PS3 BOLADAO - HISTORICO COMPLETO E ESTADO ATUAL DO PROJETO
+Versao atual: 0.5.4-preview (branch previa-054, commit fb301b6)
+Data deste documento: 16/12/2026
+================================================================================
+
+Este arquivo conta tudo o que foi feito no PS3 Boladao desde o inicio, todos
+os erros que foram encontrados e corrigidos, e o ponto exato onde o projeto
+esta agora: o que ja foi confirmado no PS3 fisico e o que ainda falta testar.
+
+--------------------------------------------------------------------------------
+1. O QUE E O PROJETO
+--------------------------------------------------------------------------------
+
+O PS3 Boladao e um aplicativo nativo de PS3 (homebrew), TITLE_ID BOLD00001,
+com visual futuristic e limpo, feito para navegar por jogos com capa, nome
+completo, pesquisa com teclado na tela, destaques, monitoramento de CPU/RSX,
+download com barra de progresso real de 0% a 100%, instalacao e botao Jogar
+que abre o jogo instalado direto. Ele le o catalogo que ja existe no console
+do usuario e organiza tudo sem duplicar jogos.
+
+O projeto comecou em outra ferramenta e chegou na versao 0.4.1 com um
+problema grave: instalava, mas ao abrir mostrava uma tela azul escura, sem
+menu, sem texto, e o console travava. O trabalho aqui foi continuar do
+codigo existente, sem recomecar do zero, corrigir a inicializacao, e depois
+melhorar o aplicativo versao a versao, sempre testando no PS3 fisico.
+
+Repositorio: github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao
+Site: ps3boladao.netlify.app
+
+--------------------------------------------------------------------------------
+2. A SAGA DA TELA AZUL / PRETA / ROXA / VERMELHA (0.4.2 ate 0.4.7)
+--------------------------------------------------------------------------------
+
+Este foi o erro mais dificil do projeto. Resumo do caminho:
+
+- 0.4.0: tela preta e travamento no PS3 fisico.
+- 0.4.1: instalava, mas abria numa tela azul escura uniforme, sem menu nem
+  texto. Ninguem sabia a causa e nao havia registro no console.
+
+0.4.2 - Primeira versao de diagnostico serio:
+  * Inicializacao refeita em 8 etapas deterministicas na thread principal,
+    cada etapa com cor de fundo propria e blocos visiveis mesmo sem fonte.
+  * Arquivo boot.log gravado somente dentro da pasta do proprio aplicativo,
+    para saber ate onde a abertura chegou.
+  * Corrigido um erro real: a funcao de limpar a tela (Clear) da biblioteca
+    grafica tiny3d desliga o blend e o teste alfa a cada frame, e o app so
+    ligava isso uma vez na abertura. Passou a ser religado a cada frame.
+  * Pilha principal aumentada para 1 MiB e pilhas explicitas de 512 KiB nas
+    threads de download/exportacao (o padrao do SDK era so 64 KiB).
+  * Arrays grandes tirados da pilha; biblioteca com mais de 512 titulos nao
+    e mais descartada inteira.
+  * Esta versao foi publicada no GitHub e no site (0.4.2 continua sendo a
+    versao publicada), mas o teste fisico acabou sendo feito direto na
+    versao seguinte.
+
+0.4.3 - Tela de carregamento futurista com porcentagem real de 0% a 100%
+  (ligada as etapas reais da abertura, nao um relogio falso), digitos neon
+  grandes que aparecem mesmo se a fonte falhar, e tela de erro futurista com
+  codigo do erro (BOL-BOOT-01 ate BOL-BOOT-09), etapa, explicacao em
+  portugues e caminho do boot.log.
+  * Teste fisico: FALHOU. Tela toda roxa, sem nenhum elemento, botao PS sem
+    responder. Travamento total. A publicacao foi pausada na hora: o site e
+    a branch principal ficaram na 0.4.2, e a release da 0.4.3 ganhou um aviso
+    grande de "nao instale". Nada foi apagado do historico.
+
+0.4.4 - Hipotese da vez: o callback do sistema e o controle so eram
+  registrados depois do primeiro desenho, entao um travamento cedo deixava
+  o botao PS sem processamento. A ordem foi invertida (registro antes do
+  video) e entrou uma sequencia de diagnostico em 5 cores.
+  * Teste fisico: FALHOU pior. Tela totalmente preta, nem a primeira cor
+    apareceu. A inversao de ordem nao era o caminho.
+
+0.4.5 - Escada de isolamento, um passo de cada vez, cerca de 1 segundo por
+  passo: vermelho (so video), laranja (abre o boot.log), amarelo (callback),
+  verde (controle), ciano (fonte), azul (textura de capa), roxo (disco),
+  depois o carregamento com porcentagem e o menu.
+  * Teste fisico: parou no VERMELHO, sem o bloco branco, PS e Start mortos,
+    mesmo esperando minutos. Isso provou que o video e a cor de fundo
+    chegam na TV, mas algo travava antes do primeiro desenho aparecer.
+
+0.4.6 - Escada refinada para isolar o primeiro desenho: vermelho com zero
+  blocos (so limpar a tela e apresentar), rosa com 1 bloco (primeiro
+  retangulo desenhado), e depois callback, controle, fonte, capa, disco e
+  boot.log por ultimo (fora do caminho critico, com linhas guardadas na
+  memoria).
+  * Teste fisico: continuou SO VERMELHO, a tela toda. Confirmado: o culpado
+    era o primeiro desenho de vertices (retangulo/texto). A cor de fundo
+    sempre chegava; nenhum retangulo ou texto jamais tinha aparecido em
+    nenhuma versao (azul na 0.4.1, roxo na 0.4.3, vermelho na 0.4.5/0.4.6).
+
+0.4.7 - A CAUSA RAIZ, encontrada dissecando a biblioteca:
+  * O codigo de desenho do app era identico ao exemplo oficial da tiny3d.
+  * O problema estava na biblioteca tiny3d PRE-COMPILADA que vinha no kit de
+    desenvolvimento (PS3DK v0.38.31): ela era anterior a uma correcao do
+    projeto tiny3d chamada "Fix RSX vertex aligned stores".
+  * A versao antiga gravava as posicoes dos vertices na memoria de video com
+    gravacoes de 8 bytes. Como cada vertice ocupa 20 bytes, o segundo
+    vertice cai num endereco desalinhado, e gravar 8 bytes desalinhado na
+    memoria de video gera uma excecao de alinhamento no hardware real. O
+    console travava no primeiro retangulo. Limpar a tela nao usa vertices,
+    por isso a cor de fundo sempre aparecia.
+  * Correcao: a tiny3d e a biblioteca de fonte corrigidas foram trazidas
+    para dentro do projeto (pasta native/tiny3d), compiladas junto com o
+    app, usando gravacoes de 4 bytes. O app nao usa mais as bibliotecas
+    pre-compiladas do kit. No executavel novo, a funcao de vertice nao tem
+    nenhuma gravacao de 8 bytes.
+  * TESTE FISICO EM 16/12/2026, 15:22: O APP ABRIU NO PS3 REAL. Foto do
+    usuario mostrando a tela de Tutorial, "145.62 GB livres", versao 0.4.7
+    e navegacao por L1/R1/X/Circulo. Depois ele passeou por todas as
+    secoes: Tutorial, Catalogo PS3, Meu PS3, Inicio, Pesquisar, Favoritos
+    e Meus jogos. A inicializacao estava finalmente resolvida.
+
+--------------------------------------------------------------------------------
+3. ACENTOS, CATALOGO E VITRINE (0.4.8 ate 0.5.0)
+--------------------------------------------------------------------------------
+
+0.4.8 - Acentos e diagnostico do catalogo:
+  * Erro visto na foto da 0.4.7: letras acentuadas (A com til, C cedilha,
+    I agudo etc.) apareciam como quadradinhos. Causa: a fonte usada na
+    geracao nao tinha esses desenhos. Correcao de ponta a ponta: fonte nova
+    (Noto Sans) com todos os acentos do portugues, conversao de texto
+    UTF-8 para Latin-1, teste automatico com todas as letras acentuadas e
+    protecao para o erro nao voltar. Confirmado no PS3 fisico: BOLADAO,
+    Inicio, nivel, Circulo, Catalogo, tudo certo.
+  * Abertura direta na tela de carregamento com porcentagem (a escada de
+    cores de diagnostico saiu, depois de provada a abertura).
+  * Diagnostico visivel do catalogo: a tela passou a mostrar onde procurou,
+    o que achou e quantas linhas leu. Foi assim que apareceu o problema
+    seguinte: o catalogo existia no console (arquivo com 3932 linhas), mas
+    o leitor lia ZERO jogos dele.
+
+0.4.9 - Leitor de catalogo tolerante:
+  * O arquivo de catalogo do console usa uma variante de formato que o
+    leitor antigo rejeitava linha por linha. O leitor foi reescrito para
+    aceitar as variantes reais: delimitadores diferentes (virgula, ponto e
+    virgula, barra vertical, tabulacao), colunas em ordens diferentes,
+    cabecalho, espacos, aspas e tipos escritos de formas diferentes.
+  * Diagnostico decisivo: se ler zero jogos com arquivo presente, a tela
+    mostra o motivo dominante da rejeicao e um exemplo de linha mascarado.
+  * Resultado no PS3 fisico: de 0 para 3165 jogos lidos, sem duplicados.
+    A vitrine encheu.
+
+0.5.0 - So jogo bom, destaques, temperatura e download com porcentagem:
+  * Filtro "so jogo que funciona": demos, trials, PSX/PS2/PSP, DLC, temas,
+    avatares e atualizacoes fora da vitrine, mesmo quando o tipo nao
+    identifica. Sem duplicados.
+  * Destaques na abertura, nesta ordem, quando presentes no catalogo lido
+    no console: GTA IV, Far Cry 3, Assassin's Creed IV Black Flag, GTA V e
+    outros Far Cry. Nada inventado: se nao esta no catalogo do console, nao
+    aparece.
+  * Capas reais nos cartoes visiveis, com cache em disco e imagem de
+    reserva com as iniciais do jogo.
+  * Download com porcentagem gigante de 0% a 100% a partir dos bytes reais,
+    barra brilhante, velocidade, tempo estimado e cancelamento no Triangulo.
+  * Monitoramento de CPU e RSX igual ao que o usuario pediu, lido do
+    sistema a cada 2 segundos, com alerta no cabecalho a partir de 75 C.
+    Confirmado no PS3 fisico: CPU 63 C, RSX 61 C.
+
+--------------------------------------------------------------------------------
+4. PESQUISA, FONTE, BOTOES E O LAG DAS CAPAS (0.5.1 ate 0.5.3)
+--------------------------------------------------------------------------------
+
+0.5.1 - Pesquisa de verdade:
+  * Erro: a aba Pesquisar so procurava nos joguinhos embutidos e mostrava
+    "Todos os jogos | 0". Passou a pesquisar no catalogo inteiro lido no
+    console, ignorando acento, apostrofo e espaco ("ASSASSINS" acha
+    Assassin's, "CRY" acha Far Cry).
+  * Sugestoes ao vivo: ao digitar, aparecem ate 10 jogos, os que comecam
+    com as letras primeiro, cada um com capa, nome, regiao, tamanho e
+    estado. Ao escolher, abre lista vertical, um jogo embaixo do outro,
+    com foto e nome.
+  * Fonte mais larga e legivel, sem alongamento. Icones reais dos botoes
+    desenhados na tela: X azul confirmar, Circulo vermelho voltar,
+    Triangulo verde, Quadrado rosa, L1/R1/L2/R2/START/SELECT. Rodape:
+    L1/R1 secoes, X confirmar, Circulo voltar, START sair.
+  * Regra de layout que vale ate hoje: nada fora da caixa, nada sobreposto,
+    nome cortado com elegancia dentro do cartao, margens seguras para
+    qualquer TV.
+  * Teste fisico: a vitrine tinha 2154 jogos de PS3 sem duplicados e a
+    temperatura funcionou, mas havia LAG forte ao selecionar, porque o app
+    ficava buscando capa de muita coisa ao mesmo tempo. Tambem apareceu
+    Far Cry 3 Blood Dragon no lugar do Black Flag nos destaques, uma
+    sobreposicao no canto da tela e nenhuma caixa de pesquisa visivel.
+
+0.5.2 - Fim do lag:
+  * Causa do lag encontrada no codigo: a lista de jogos era recalculada a
+    cada frame, varrendo 2 a 3 mil jogos, com a ordenacao dos destaques
+    normalizando nomes dezenas de vezes, e ate 10 buscas de capa
+    competindo por disco e rede.
+  * Correcao: lista e sugestoes em cache, recalculadas so quando algo muda;
+    ordem dos destaques calculada uma vez; capas de 3 em 3, devagar, uma
+    busca por vez, so dos cartoes visiveis ou do jogo focado, com pausa
+    entre buscas, cancelamento ao trocar de pagina e cache negativo (o que
+    nao achou, nao fica procurando de novo por dias). Capa leve na lista,
+    capa original so no detalhe do jogo.
+  * Destaques corrigidos: o Blood Dragon casava com o prefixo "far cry 3" e
+    roubava o lugar do Black Flag. Ordem certa restaurada.
+  * Caixa de pesquisa visivel com lupa desenhada e texto "Pesquisar
+    jogo...". Sobreposicao do canto corrigida. Visual mais limpo, fonte sem
+    alongar, pixel so nos icones dos botoes.
+  * Fluxo baixar -> instalar -> Meus jogos com icone -> clicar em Jogar e o
+    jogo instalado abre direto.
+  * Teste fisico: as capas ficavam "procurando, procurando", depois paravam
+    e a maioria dos jogos ficava sem capa (so alguns, como God of War
+    Ascension, Call of Duty e After, apareciam, provavel capa de jogo ja
+    instalado). A pesquisa estava estranha: letras apareciam so de navegar.
+    A tela inicial e a de carregamento ainda estavam feias, com cores
+    pesadas, e a fonte podia melhorar.
+
+0.5.3 - Busca como modo proprio, capas que chegam e visual limpo:
+  * Pesquisa do jeito pedido: navegar na vitrine nao digita letra nenhuma.
+    So ao clicar em Pesquisar abre a tela de escrever, com teclado de
+    letras na tela (A-Z, 0-9, Espaco, Apagar, Limpar, Buscar), o termo no
+    topo e as 10 sugestoes ao vivo. Circulo cancela e volta sem mudar nada.
+  * Causa das capas que nao chegavam, encontrada testando os enderecos:
+    a cadeia comecava pedindo a capa PESADA (de 60 a 646 KB) num endereco
+    que nem existe para os jogos digitais do catalogo. A capa leve de
+    verdade tem 160x184 e cerca de 12 a 19 KB. Nova cadeia: capa leve do
+    jogo, variante regional e identificacao de disco conhecida dos
+    destaques, com limite de 2,5 segundos por tentativa, uma por vez, 3
+    visiveis, cache positivo e negativo novos, motivo registrado no
+    boot.log e arte gerada com o nome do jogo quando a capa nao existe.
+    Nada de "procurando capa" para sempre.
+  * Visual limpo: carregamento e tela inicial em tons calmos (slate/navy)
+    com ciano discreto, hierarquia clara, porcentagem e barra elegantes,
+    CPU/RSX discretos no cabecalho, fonte na proporcao certa, margens
+    seguras para qualquer TV e nada sobreposto.
+  * Os 7 joguinhos independentes embutidos e as capas deles foram
+    removidos do aplicativo e do pacote. So jogo bom na vitrine: os do
+    catalogo lido no console e os instalados.
+  * Teste fisico: MELHOROU. A capa do GTA achou certinho, o GTA V apareceu
+    certo, o Far Cry 2 apareceu com capinha e a forma de buscar foi
+    aprovada ("ficou boa a forma de buscar"). Problemas apontados:
+    - Nome truncado com pontinhos ("Assassin's Creed 4..."), sem dar para
+      ler o nome inteiro.
+    - Capa errada: o cartao do Far Cry 3 carregou a capa do Assassin's
+      Creed.
+    - Far Cry 3 Blood Dragon e Far Cry 4 ficaram "capa indisponivel".
+    - Resolucao das capas um pouco feia.
+    - Na tela de pesquisar, as teclas Espaco/Apagar/Limpar/Buscar estavam
+      com o texto vazando para fora das caixas e se sobrepondo, e o texto
+      de ajuda estava desenhado por cima da lista de sugestoes, cobrindo um
+      jogo. Pedido categorico: nada fora das caixas, nada sobrepondo, e X
+      numa sugestao abre o jogo direto, bem pratico.
+
+--------------------------------------------------------------------------------
+5. A VERSAO ATUAL: 0.5.4
+--------------------------------------------------------------------------------
+
+A 0.5.4 corrige todos os problemas apontados no teste da 0.5.3:
+
+1. NOME COMPLETO SEMPRE. O nome inteiro cabe no cartao, quebrando em 2 ou 3
+   linhas e/ou com fonte menor quando precisa, sem pontinhos de corte.
+   Vale para cartoes, listas, sugestoes, ficha do jogo, downloads,
+   instalados e arte gerada. Exemplo testado: "Assassin's Creed IV: Black
+   Flag" inteiro no cartao.
+
+2. CAPA ERRADA CORRIGIDA. Cada posicao de capa e identificada pelo TITLE ID
+   do jogo; o cache antigo, possivelmente trocado, foi invalidado (cache
+   novo); capa de busca cancelada e descartada e nunca gravada; a capa so e
+   aceita se o TITLE ID do pedido casar com o do cartao; "Black Flag" so
+   casa com Assassin no nome. Na duvida, mostra arte gerada com o nome do
+   jogo. Capa errada e pior que capa indisponivel.
+
+3. CAPAS QUE FALTAVAM. A cadeia de busca ganhou a variante regional da
+   fonte de capas e as identificacoes de disco/digital do Far Cry 4 e do
+   Far Cry 3 Blood Dragon. Se mesmo assim nao existir capa, aparece arte
+   gerada limpa com o nome, sem ficar procurando.
+
+4. RESOLUCAO DAS CAPAS MELHOR. Imagem maior no cartao (256x144) com
+   redimensionamento suave, sem o encolhimento que borrava. Continua leve:
+   uma busca por vez, 3 visiveis, espera apos navegar, cache negativo. Sem
+   voltar o lag.
+
+5. TECLADO SEM VAZAMENTO. Espaco/Apagar/Limpar/Buscar ganharam uma linha
+   larga propria, com o texto dentro da caixa. O texto de ajuda fica so
+   embaixo do teclado, nunca sobre as sugestoes. L2/R2 foca a sugestao e X
+   abre o jogo direto. Revisao de layout da interface inteira com a regra:
+   tudo dentro das caixas, nada sobrepondo, nome completo legivel.
+
+6. BOTOES E ESTADO DO JOGO. Botao JOGAR verde e bonitinho quando o jogo ja
+   esta instalado/baixado; simbolozinho de instalar (seta e bandeja) quando
+   ainda nao esta; estado honesto de cada jogo mostrado na tela dele, com o
+   motivo especifico, sem erro generico e sem barra falsa.
+
+7. DOWNLOAD DENTRO DO APP. Clicou em Ver jogo, a tela mostra as versoes
+   disponiveis somente em portugues ou ingles (portugues legendado/dublado
+   com preferencia; versao em outro idioma nem aparece) e baixa a melhor
+   versao com barra de progresso real de 0% a 100% do jogo completo, com
+   velocidade, tamanho, estado e erros nomeados. Depois de instalar, o jogo
+   aparece na aba de jogos com o icone dele, e o botao Jogar verde abre o
+   jogo direto. Jogo ja instalado, achado na vitrine ou na pesquisa, mostra
+   o Jogar e abre na hora.
+
+Mantidos de antes: abertura direta com carregamento e porcentagem real,
+busca com teclado e sugestoes, visual limpo para qualquer TV, fonte
+legivel, icones reais dos botoes, temperatura de CPU/RSX, destaques na
+ordem GTA IV, Far Cry 3, Black Flag, GTA V, sem joguinhos embutidos,
+catalogo completo listado sem esconder jogo e sem duplicacao desnecessaria,
+e protecao absoluta dos jogos e saves que ja estao no console: o app so
+escreve na propria pasta e nos downloads que o usuario pede.
+
+Testes da 0.5.4 (todos aprovados antes da entrega):
+  * Testes no computador com avisos como erro: abertura, enderecos de capa,
+    biblioteca, layout do pacote, pesquisa, modo de busca, texto/acentos e
+    leitor de catalogo.
+  * Build do site e testes do site aprovados.
+  * Compilacao completa para o processador do PS3 aprovada.
+  * Pacote inspecionado: TITLE_ID BOLD00001, versao 04.14 no PARAM.SFO,
+    icone presente, executavel presente, zero capas embutidas.
+  * Previas de layout conferidas (sao simulacoes, nao capturas do console):
+    cartoes, busca e ficha do jogo.
+
+--------------------------------------------------------------------------------
+6. PONTO EXATO ONDE O PROJETO ESTA AGORA
+--------------------------------------------------------------------------------
+
+Versao atual: 0.5.4-preview, pronta e entregue para teste fisico.
+Branch local: previa-054. Commit: fb301b6.
+Pacote: PS3_BOLADAO_0_5_4_preview.pkg (414.976 bytes).
+SHA-256 do pacote:
+ba778851da7ba6dc457dc3f73fdfea9b894c96f1e18bf4fe0e3fff7a302e5112
+
+O QUE JA FOI CONFIRMADO NO PS3 FISICO (com foto ou relato do usuario):
+  * O app abre e navega por todas as secoes (desde a 0.4.7, 16/12 15:22).
+  * Acentos do portugues corretos na tela (0.4.8).
+  * Catalogo do console lido: de 0 para 3165 jogos, depois filtrado para
+    2154 jogos de PS3 sem duplicados na vitrine (0.4.9/0.5.1).
+  * Temperatura de CPU/RSX funcionando (CPU 63 C, RSX 61 C na 0.5.1).
+  * Capas chegando: GTA certinha, GTA V certo, Far Cry 2 com capinha, alem
+    de God of War Ascension, Call of Duty e After em versoes anteriores.
+  * Forma de buscar aprovada: teclado de letras com sugestoes ao vivo
+    (0.5.3).
+  * Jogos instalados aparecem em Meus jogos com icone real.
+
+O QUE FALTA TESTAR NO PS3 FISICO (checklist da 0.5.4):
+  * Nome do Assassin inteiro, sem pontinhos, no cartao.
+  * Far Cry 3 com a capa dele, nao a do Assassin's Creed.
+  * Blood Dragon e Far Cry 4: se a nova cadeia acha as capas.
+  * Navegacao fluida, sem lag, paginando a vitrine.
+  * Teclado sem texto fora das caixas e sem ajuda sobre as sugestoes; X na
+    sugestao abrindo o jogo direto.
+  * Tela do jogo mostrando as versoes em portugues/ingles; download com
+    barra ate 100%; instalacao; jogo aparecendo na aba de jogos com icone.
+  * Botao Jogar verde abrindo jogo instalado direto.
+  * Sair com START e reabrir o app.
+
+PUBLICACAO:
+  * A versao publicada no GitHub e no site continua sendo a 0.4.2, com
+    retorno para a 0.4.1 visivel. A 0.4.3 existe como pre-release com aviso
+    de nao instalar, por causa da tela roxa da epoca; ela nao foi para o
+    site.
+  * As versoes 0.4.4 ate 0.5.4 sao locais, empilhadas uma sobre a outra,
+    ainda nao publicadas.
+  * A publicacao da versao corrigida (GitHub Release + site atualizado, com
+    downloads conferidos por hash e opcao de retorno) so acontece depois
+    que uma versao passar no teste fisico completo: abrir, navegar sem lag,
+    pesquisar, capas certas, baixar, instalar, Jogar, sair e reabrir.
+    Nenhuma versao e declarada estavel antes dessa confirmacao no console
+    real.
+
+--------------------------------------------------------------------------------
+7. O QUE VEM NESTE ZIP
+--------------------------------------------------------------------------------
+
+  * Este arquivo TXT (historico e estado).
+  * PS3_BOLADAO_0_5_4_preview.pkg - o pacote para instalar no PS3 pelo
+    pendrive, com o arquivo .sha256 ao lado para conferir a integridade.
+  * codigo-fonte/ - o codigo completo do projeto na 0.5.4: aplicativo
+    nativo (native/), incluindo a tiny3d corrigida dentro do projeto
+    (native/tiny3d), testes, site (site/), documentos (docs/), scripts e
+    os workflows de build (.github/workflows/).
+  * relatorios/ - o relatorio de cada versao, da 0.4.2 ate a 0.5.4, com o
+    que mudou, testes e hashes de cada uma.
+  * previas/ - imagens de previa de layout das versoes recentes (sao
+    simulacoes para conferir o visual, nao capturas do console).
+
+================================================================================
+Fim do documento.
+================================================================================
+
+PS3 BOLADÃO — HISTÓRICO DA PRÉVIA 0.5.5
+16/12/2026
+
+Base: fonte candidata 0.5.5 do kit, comparada com a fonte 0.5.4.
+As diferenças encontradas na candidata eram native/main.c e native/build.py.
+A tiny3d já corrigida foi mantida e compilada da fonte do projeto.
+A candidata travava a troca de variante de um item ativo ou em fila.
+Nesta rodada, a fila passou a resolver o identificador da variante na reabertura.
+O download concluído aguarda uma escolha do usuário entre preparar no XMB e
+avançar a fila. As telas distinguem pausa, verificação, pacote pronto e cópia.
+A cópia para o XMB é concluída antes que o caminho final do PKG seja exposto.
+O leitor de jogos instalados exige PARAM.SFO com TITLE_ID correspondente e
+EBOOT.BIN presente. A abertura direta continua sujeita ao teste no console.
+A instalação é feita pelo Gerenciador de Pacotes do XMB.
+
+O histórico anterior completo acompanha o kit original. Consulte
+INSTALACAO_E_LIMITACOES.md para instalação e retorno à 0.5.4.

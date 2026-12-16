@@ -1,5 +1,90 @@
 # Histórico
 
+## 0.5.4-preview
+
+- nome completo sem reticências em cartões/listas/sugestões/ficha, capa casada por TITLE ID com cache novo (capa errada da 0.5.3 não volta), cadeia de capas com variante US e disco do Far Cry 4/Blood Dragon, tile maior com resize bilinear, teclado com ações largas e ajuda fora da lista, X na sugestão abre o jogo, tela do jogo com versões só PT/EN e download da melhor instalável (HTTPS direto, RAP vazio; licença mostrada honestamente, sem baixar), botão Jogar verde e símbolozinho de instalar. Aguardando teste físico; rollback público 0.4.2.
+
+## 0.5.3-preview
+
+- Busca como modo próprio: navegar na vitrine não digita letra. Cima seleciona a caixa Pesquisar; X nela ou Quadrado abre o teclado na tela (A-Z/0-9/espaço/apagar/limpar/buscar), com termo no topo e sugestões top10 ao vivo. Buscar abre a lista vertical; Círculo cancela e restaura o termo anterior.
+- Capas que chegam ou param: a cadeia antiga começava por `coverM`, que não é leve (60-646 KB e 404 nos IDs digitais dos destaques). Agora começa pela capa leve `cover` (160x184, ~12-19 KB), com fallback HTTP só para arte pública do GameTDB e ID de disco conhecido dos destaques. Timeout de 2,5 s, uma por vez, 3 visíveis, cache positivo/negativo novo (`.miss053`), motivo no boot.log e arte gerada com nome do jogo quando indisponível.
+- Design clean: loading e inicial em paleta slate/ciano dessaturada, hierarquia clara, porcentagem/barra elegantes, CPU/RSX discretos no cabeçalho, fonte na proporção certa, margens seguras e nada sobreposto.
+- Sem jogos iniciais embutidos: os 7 títulos independentes e suas capas saíram do app/pacote. Vitrine, busca, destaques e contagens usam só o catálogo lido no console; Meus jogos usa só instalados. Catálogo PS3 de fichas continua separado e honesto.
+- Mantém sem lag, destaques GTA IV/Far Cry 3/Black Flag, temperatura, baixar/jogar, PKGi somente leitura e GTA do amigo intocado. Não homologada: aguardando teste físico.
+
+## 0.5.2-preview
+
+- Desempenho (lag físico da 0.5.1 ao selecionar): lista de jogos e sugestões em cache (só recalculam quando busca/aba/filtro muda) e rank de destaque pré-calculado uma vez na leitura do catálogo. Antes a lista era remontada a cada frame normalizando ~3 mil nomes.
+- Capas sem travar: uma busca por vez, só dos 3 cards da página ou do item focado, debounce de ~1,5 s após parar de navegar, respiro entre buscas, cancelamento ao trocar de página, placeholder com iniciais instantâneo e cache negativo em disco (não busca de novo o que falhou, por 7 dias). Sugestões só buscam a capa da focada.
+- Capa leve na lista/vitrine (coverM do GameTDB, com queda para a original se não existir); capa original na ficha do jogo.
+- Design clean: loading calmo sem grade/partículas, fonte sem alongamento (avanço 2/3), pixel só nos ícones dos botões, margens seguras para qualquer TV.
+- Jogar direto: X em jogo instalado (ficha ou Meus jogos) abre o jogo pelo mecanismo do LV2, com erro nomeado se falhar; fluxo baixar 0-100% -> verificar -> instalar pelo XMB -> Meus jogos -> Jogar.
+- Destaques corrigidos: Far Cry 3 Blood Dragon não toma mais o lugar do Assassin's Creed Black Flag (casava o prefixo "far cry 3"); ordem GTA IV, Far Cry 3, Black Flag (variantes IV/4, com/sem apóstrofo), GTA V, Blood Dragon. O boot.log registra quais destaques estão no catálogo lido e qual falta.
+
+## 0.5.1-preview
+
+- Busca com sugestões ao vivo: ao inserir letras, até 10 jogos que começam com/contêm o termo (ex.: ASSA traz Assassin's Creed na frente), navegáveis com Esq/Dir e L2/R2, cada sugestão com capa.
+- X numa sugestão abre a lista vertical de resultados: um jogo embaixo do outro, com foto, nome, região, tamanho e status; Cima/Baixo navega, Esq/Dir pagina, X abre o jogo, Círculo volta às sugestões.
+- Capas em tudo: slots de capa de 3 para 10, prefetch das linhas/sugestões visíveis, cache em disco em USRDIR/covers e fallback com iniciais.
+- Fonte nova larga e legível na TV: Noto Sans SemiBold (subset Latin-1, célula 24x36) no lugar da Condensed estreita; acentos pt-BR completos com trava de regressão.
+- QA de layout: truncamento elegante com reticências, nenhum texto fora da caixa (teste host de largura vs caixa), margens seguras.
+- Mantém destaques GTA IV/Far Cry 3/Black Flag/GTA V com capa, filtro só jogo que funciona, download 0-100% real só HTTPS com RAP vazio e temperatura CPU/RSX.
+
+## 0.5.0-preview
+
+- Teste físico da 0.4.9 (2026-12-16): o parser funcionou — "Vitrine PKGi | 3165 jogos sem duplicados". Problemas visíveis na foto: primeiros cards eram DEMO, cards sem capa (gradiente genérico) e lista alfabética crua sem destaques. Pedido do usuário: só jogo que funciona no PS3, primeiros com foto/capa, Far Cry/GTA IV/GTA V na lista inicial, lista mais bonita com pesquisa.
+- Filtro "só jogo que funciona": demo/trial/PSX/PS2/PSP/DLC/tema/avatar/update excluídos pelo nome e pelo TITLE ID de demo (NPxB9xxxx), mesmo quando o type não identifica; dedup mantido; contagem honesta na tela (jogos sem duplicados e quantos são instaláveis pelo Boladão). Item com RAP preenchido continua fora da fila e aparece como "Consultar no PKGi".
+- Destaques na abertura: GTA V, GTA IV, Far Cry 4/3/2/Blood Dragon e outras grandes franquias encontradas no catálogo lido no console aparecem primeiro, com capa; depois os instaláveis, depois os de consulta. Destaque ausente do catálogo simplesmente não aparece — nada é inventado.
+- Capas de verdade nos 3 cards visíveis: busca online por TITLE ID (GameTDB, fonte já prevista no projeto) com debounce, uma por vez, cache em disco em `USRDIR/covers/<TITLE_ID>.argb` (pasta do app) para reabrir sem rede; ICON0 de instalado e capa embarcada continuam valendo. Sem capa ainda, o card mostra as iniciais do título — nunca o gradiente genérico "Jogo PS3".
+- Lista mais bonita: caixa de pesquisa visível com consulta e letra atual, página/total, região e tamanho no card, status de instalação claro.
+- Mantém acentos, boot com loading %, diagnóstico, somente leitura no PKGi, fila só HTTPS com RAP vazio e o GTA do amigo intocado. Não homologada: aguardando teste físico.
+
+## 0.4.9-preview
+
+- Teste físico da 0.4.8 (2026-12-16): acentos corrigidos (BOLADÃO, Início, nível, Seções, Círculo), boot direto no loading funcionou e o diagnóstico visível revelou o problema exato: "PKGi achado em /dev_hdd0/game/NP00PKGI3/USRDIR, mas 0 jogos lidos. Arquivos: pkgi.txt | 3932 linhas | 951 KB" — o arquivo existe, mas o parser rejeitou todas as linhas.
+- Leitor PKGi reescrito tolerante aos formatos reais: autodetecção de delimitador (vírgula, ponto e vírgula, pipe, tab), cabeçalho na primeira linha, dbformat.txt com rótulos alternativos (TITLE ID, TYPE, espaços/BOM/CRLF/aspas), formatos sem contentid usando TITLE ID (o PKGi aceita e gera id fictício), contentid/TITLE ID/nome/URL localizados em qualquer coluna, type textual (game/games) e, quando nenhum jogo tipo 1 existe no arquivo, aceitação de type 0/desconhecido sinalizada no diagnóstico em vez de zerar a vitrine.
+- Diagnóstico decisivo: com arquivo presente e 0 jogos, a tela mostra o motivo dominante da rejeição (formato/tipo/contentid/nome, com contadores) e a primeira linha mascarada sem URL nem chave/RAP; o boot.log registra os contadores.
+- Mantém acentos, boot direto com loading %, vitrine, proteções de escrita, somente leitura no PKGi e fila só HTTPS com RAP explicitamente vazio. Não homologada: aguardando teste físico e confirmação do GTA San Andreas + save.
+
+## 0.4.8-preview
+
+- Sucesso físico da 0.4.7 (2026-12-16): o app abriu no PS3 real (Tutorial, 145,62 GB livres, navegação L1 até Catálogo PS3/Meus jogos; PKGi NP00PKGI3 01.30 instalado). A correção de alinhamento do tiny3d vendorado está provada no hardware.
+- Acentos pt-BR corrigidos de ponta a ponta: a causa era a fonte padrão do Pillow (Aileron), sem glifos acentuados (caixinhas .notdef). Agora os glifos vêm de subset vendorado Noto Sans Condensed SemiBold (OFL, Latin-1 completo, célula 20×32), com trava no build que falha se um acento virar caixinha, e teste de host da conversão UTF-8→Latin-1 com strings reais da UI.
+- Escada diagnóstica de cores removida: abertura direta na tela de loading futurista com porcentagem real, mantendo a ordem provada (vídeo → callback/pad → fonte/capas → disco/log fora do caminho crítico), boot.log e tela de erro BOL-BOOT.
+- Vitrine: Início e Jogos do PKGi mostram o catálogo PKGi lido no console (sem duplicados, com busca/paginação e capa do item em foco). Sem PKGi legível, estado vazio honesto com diagnóstico visível (pastas verificadas, arquivos, linhas, tamanho) em Início, Bibliotecas e Meu PS3 — sem inventar jogos nem fontes.
+- Leitor PKGi endurecido: procura também em outras pastas de app com os arquivos do catálogo e raízes USB (somente leitura), e dbformat.txt inválido/com BOM cai para o formato padrão em vez de zerar o catálogo.
+- Catálogo PS3 (2423 fichas Wikidata): capa do item selecionado quando o jogo existe no console (instalado/PKGi/biblioteca), status/região/tamanho no painel e códigos QID crus escondidos. Tutorial com layout espaçado e legível.
+- Regras mantidas: fila só HTTPS direto com RAP vazio, sem contornar DRM/licenças, escrita só na pasta do app. Não homologada: aguardando navegação completa, sair/reabrir e GTA San Andreas + save no PS3 físico.
+
+## 0.4.7-preview
+
+- Teste físico da 0.4.6 (2026-12-16): tela vermelha sem bloco — só o `Clear` chega à TV, o primeiro frame com quad nunca é apresentado, como na 0.4.1 (azul), 0.4.3 (roxo) e 0.4.5 (vermelho).
+- Causa encontrada na biblioteca: a `libtiny3d.a` pré-compilada do PS3DK v0.38.31 grava vértices na memória do RSX com store de 8 bytes (`std`); com cor u32 o stride do vértice é 20 bytes, então a posição do segundo vértice cai desalinhada (offset 20) em memória cache-inibida — exceção de alinhamento no hardware real.
+- Correção: tiny3d/libfont agora são compilados da fonte vendorada em `native/tiny3d/` (upstream wargio/tiny3D, commit `f4ff639`, "Fix RSX vertex aligned stores"), que grava cada valor com store volátil de 4 bytes, com `-mstrict-align`. O código de desenho do app (idêntico ao sample oficial `sprites2D`) não mudou.
+- Mantém escada de cores/blocos, loading com porcentagem, tela de erro `BOL-BOOT-NN` e proteções de escrita. Não homologada: aguardando teste físico.
+
+## 0.4.6-preview
+
+- Teste físico da 0.4.5 (2026-12-16): tela vermelha chegou à TV (vídeo e pacote funcionam no HEN), mas sem o bloco branco, sem responder ao PS/Start, mesmo após minutos. Entre o vermelho puro e o laranja havia o primeiro quad (bloco), a espera de 50 frames e o `fopen(boot.log)` com `fsync` por linha.
+- Escada refinada: vermelho puro sem bloco (só vídeo), rosa com 1 bloco (primeiro quad), callback (amarelo, 2), controle (verde, 3), fonte (ciano, 4), capas (azul, 5), disco (roxo, 6) e log por último (laranja, 7), fora do caminho crítico (buffer em memória, sem fsync por linha). Congelar no vermelho sem bloco = primeiro quad/Project2D/Flip; congelar numa cor = a ação do degrau seguinte não terminou.
+- O boot não depende mais do log: linhas em buffer de memória, arquivo aberto só no último degrau (com `mkdir` tolerante da USRDIR), sem `fsync` por linha (um ao concluir a abertura e um ao encerrar).
+- Mantém loading com porcentagem, tela de erro `BOL-BOOT-NN` e proteções de escrita. Não homologada: aguardando teste físico.
+
+## 0.4.5-preview
+
+- Teste físico da 0.4.4 (2026-12-16): com o HEN ativado, tela totalmente preta ao abrir, sem retorno ao XMB — nem o passo diagnóstico vermelho apareceu. A mudança da 0.4.4 (log+callback+pad antes do vídeo) não resolveu e pode ter exposto hang pré-vídeo; nos samples tiny3d, pad/callback vêm depois do init de vídeo.
+- Escada mínima de isolamento: a primeira coisa do processo é só vídeo (`tiny3d_Init` + Clear vermelho + Flip, sem log/callback/pad/disco); depois um degrau por variável — log (laranja), callback (amarelo), controle (verde), fonte (ciano), capas (azul), disco (roxo) — cor saturada distinta, blocos brancos = degrau+1, ~1 s por degrau, log sincronizado antes/depois de cada ação. X pula o degrau; Start/Círculo/PS sai quando controle/callback já existem.
+- Depois da escada, loading futurista com porcentagem real, tela de erro `BOL-BOOT-NN`, `boot.log` só na pasta do app e proteções de escrita, como antes. Não homologada: aguardando teste físico.
+
+## 0.4.4-preview
+
+- Teste físico da 0.4.3 (2026-12-16): tela roxa uniforme ao abrir, sem logo/porcentagem e sem responder ao botão PS — travamento duro, mesma família da tela azul da 0.4.1. Publicação da 0.4.3 pausada; `main`/site seguem na 0.4.2.
+- Callback do sistema, controle e `boot.log` agora são registrados/abertos **antes** do `tiny3d_Init` (antes: etapa 2, depois dos primeiros Flip e das alocações RSX).
+- Sequência diagnóstica do pipeline de desenho antes de fonte/textura/disco: 5 passos com cor de fundo distinta e blocos grandes (só Clear+Flip; um quad branco sem blend; frame completo com blend; muitos quads; tela de loading em 0%), cada um gravado no `boot.log` antes e depois. X pula; Start/Círculo/PS sai.
+- Todo o desenho 2D usa z=0 constante (mesmo z da fonte), para a ordem de desenho ser a ordem de pintura no depth test LEQUAL do tiny3d.
+- Fundo da tela de carregamento com bem menos quads por frame (sem scanlines, grade e partículas reduzidas), cortando comandos RSX por frame.
+- Mantém loading com porcentagem real, tela de erro `BOL-BOOT-NN`, `boot.log` só na pasta do app e as proteções de escrita. Não homologada: aguardando teste físico.
+
 ## 0.4.3-preview
 
 - Tela de carregamento futurista do PS3 Boladão: fundo azul-noite/violeta com grade, partículas e scanlines, logo, porcentagem grande em dígitos neon (visível mesmo se a fonte falhar), barra larga com gradiente ciano→violeta, brilho na ponta e marcas das 8 etapas.
