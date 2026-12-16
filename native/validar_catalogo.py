@@ -45,8 +45,10 @@ def validate(payload):
         ):
             raise ValueError(f"{item_id}: identificador PS3 inválido")
         for field, limit in {"name": 128, "author": 128, "category": 64,
-                             "description": 1024, "version": 48}.items():
+                             "description": 1024, "version": 48, "notice": 160}.items():
             value = item.get(field)
+            if field == "notice" and value is None:
+                continue
             if (not isinstance(value, str) or not value.strip()
                     or len(value.encode("utf-8")) > limit
                     or any(ord(char) < 32 or ord(char) == 127 for char in value)):

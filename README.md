@@ -8,9 +8,9 @@ Central homebrew gratuita para PlayStation 3. O aplicativo reúne um catálogo i
 
 [Site oficial e tutorial](https://ps3boladao.netlify.app/)
 
-## Versão 0.1
+## Série 0.1 — prévia
 
-O PKG da versão de teste foi compilado e inspecionado no Windows. Instalação, abertura, controle e rede aguardam homologação no PS3 em HEN e CFW. A galeria receberá capturas reais após a primeira execução confirmada.
+O PKG da versão de teste foi compilado e inspecionado no Windows. Instalação, abertura, controle e rede aguardam homologação no PS3 em HEN e CFW. Os três pacotes do catálogo foram baixados e verificados em um computador. O Nebulega é um port que exige os arquivos da sua própria cópia de Super Mario Galaxy preparados em um PC. A galeria receberá capturas reais após a primeira execução confirmada.
 
 Durante o download, mantenha o app aberto. A limpeza do aplicativo remove arquivos parciais após confirmação. Para desinstalar um jogo já instalado, use o menu Jogo do PS3.
 

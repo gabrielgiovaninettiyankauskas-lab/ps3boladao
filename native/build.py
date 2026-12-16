@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+from xml.etree import ElementTree
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -20,8 +21,8 @@ def assets(build, package):
     literal = lambda value: json.dumps(value, ensure_ascii=False)
     items = ['{' + ', '.join(literal(item.get(key) or '') for key in (
         'id', 'title_id', 'name', 'author', 'category', 'description', 'version',
-        'download_url', 'source_url',
-    )) + '}' for item in catalog]
+        'download_url', 'source_url', 'notice',
+    )) + f", {item.get('download_size_bytes') or 0}ULL" + '}' for item in catalog]
     (build / 'catalog.h').write_text(',\n'.join(items), encoding='utf-8')
     font = ImageFont.load_default(size=23)
     glyphs = bytearray()
@@ -77,8 +78,13 @@ def main():
     run(cross / 'powerpc64-ps3-elf-strip.exe', raw, '-o', elf)
     run(bin_dir / 'sprxlinker.exe', elf)
     run(bin_dir / 'make_self_npdrm.exe', elf, package / 'USRDIR/EBOOT.BIN', CONTENT_ID)
+    sfo = ElementTree.parse(bin_dir / 'sfo.xml')
+    for field in ('APP_VER', 'VERSION'):
+        sfo.find(f"value[@name='{field}']").text = '01.01'
+    template = build / 'sfo.xml'
+    sfo.write(template, encoding='utf-8', xml_declaration=True)
     run(bin_dir / 'sfo.exe', '--title', 'PS3 BOLADÃO', '--appid', TITLE_ID,
-        '-f', bin_dir / 'sfo.xml', package / 'PARAM.SFO')
+        '-f', template, package / 'PARAM.SFO')
     pkg = output / 'PS3_BOLADAO_preview.pkg'
     run(bin_dir / 'pkg.exe', '--contentid=' + CONTENT_ID, str(package) + '/', pkg)
     run(bin_dir / 'pkg.exe', '-l', pkg)

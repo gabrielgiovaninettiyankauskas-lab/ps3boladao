@@ -8,7 +8,8 @@
 
 typedef struct {
     const char *id, *title_id, *name, *author, *category, *description, *version;
-    const char *url, *source;
+    const char *url, *source, *notice;
+    uint64_t expected_size;
 } Game;
 
 typedef enum { IDLE, CONNECTING, DOWNLOADING, COMPLETE, FAILED, PAUSED } TransferState;

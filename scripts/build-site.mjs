@@ -18,7 +18,8 @@ function productionOrigin(environment) {
 export async function build(output, env = process.env) {
   const origin = productionOrigin(env);
   const release = JSON.parse(await readFile(new URL('release.json', source), 'utf8'));
-  if (!/^v[0-9]+\.[0-9]+\.[0-9]+-preview$/.test(release.tag) ||
+  if (!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(release.version) ||
+      release.tag !== `v${release.version}-preview` ||
       !/^PS3_BOLADAO_[\w-]+\.pkg$/.test(release.pkg) ||
       !/^PS3_BOLADAO_[\w-]+\.zip$/.test(release.zip) ||
       !/^[a-f0-9]{64}$/.test(release.sha256) || typeof release.public !== 'boolean') {
@@ -41,6 +42,7 @@ export async function build(output, env = process.env) {
   await writeFile(new URL(stylePath, output), stylesheet);
   const page = await readFile(new URL('index.html', source), 'utf8');
   await writeFile(new URL('index.html', output), page.replaceAll('__ORIGIN__', origin)
+    .replaceAll('__VERSION__', release.version)
     .replaceAll('__STYLESHEET__', '/' + stylePath)
     .replaceAll('__REPO__', repo).replace('__DOWNLOAD__', download).replace('__CHECKSUM__', checksum));
   const notFound = await readFile(new URL('404.html', source), 'utf8');

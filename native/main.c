@@ -234,7 +234,7 @@ static void nav(void)
         snprintf(storage, sizeof storage, "%s livres no PS3", size);
     } else snprintf(storage, sizeof storage, "Armazenamento indisponível");
     label(404, 67, 16, loaded_storage && free_bytes < 1073741824 ? WARNING : CYAN, storage);
-    label(744, 69, 13, LAVENDER, "0.1");
+    label(744, 69, 13, LAVENDER, "0.1.1");
 }
 
 static bool busy(Transfer state);
@@ -247,7 +247,8 @@ static void card(const Game *game, unsigned index, int x, bool focus)
     label(x + 23, 214, 22, WHITE, game->category);
     label(x + 22, 251, 13, WHITE, game->author);
     label(x + 12, 289, 17, WHITE, game->name);
-    label(x + 12, 320, 14, MUTED, favorites[index] ? "Favorito" : "Jogo independente");
+    label(x + 12, 320, 14, MUTED, favorites[index] ? "Favorito" :
+          !strcmp(game->category, "Port") ? "Exige arquivos próprios" : "Jogo independente");
     label(x + 12, 354, 15, focus ? CYAN : LAVENDER, focus ? "X  Ver jogo" : game->version);
 }
 
@@ -262,7 +263,8 @@ static void details(void)
     char line[100], size[32];
     snprintf(line, sizeof line, "Versão %s  |  PS3 desbloqueado", game->version);
     label(282, 253, 16, LAVENDER, line);
-    label(282, 279, 16, MUTED, "Tamanho consultado antes de gravar o PKG.");
+    if (*game->notice) wrap(282, 279, 15, 52, game->notice);
+    else label(282, 279, 16, MUTED, "Tamanho consultado antes de gravar o PKG.");
     const uint64_t bytes = package_bytes(game, false);
     if (game_installed(game)) label(282, 337, 18, CYAN, "Instalado. Abra o jogo no menu do PS3.");
     else if (bytes) {

@@ -1,0 +1,36 @@
+#ifndef BOLADAO_PKG_LAYOUT_H
+#define BOLADAO_PKG_LAYOUT_H
+
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+
+#define PKG_HEADER_BYTES 96
+#define PKG_SIZE_LIMIT (16ULL * 1024 * 1024 * 1024)
+
+static inline uint64_t pkg_uint64(const unsigned char *bytes)
+{
+    uint64_t value = 0;
+    for (unsigned i = 0; i < 8; ++i) value = (value << 8) | bytes[i];
+    return value;
+}
+
+static inline uint64_t pkg_payload_length(const unsigned char *header, size_t length)
+{
+    if (length < PKG_HEADER_BYTES || memcmp(header, "\x7f" "PKG", 4)) return 0;
+    const uint64_t size = pkg_uint64(header + 24);
+    const uint64_t offset = pkg_uint64(header + 32);
+    const uint64_t data = pkg_uint64(header + 40);
+    if (size < 128 || size > PKG_SIZE_LIMIT || offset < 128 ||
+        offset > size || !data || data > size - offset)
+        return 0;
+    return size;
+}
+
+static inline int pkg_matches_title(const unsigned char *header, size_t length, const char *title)
+{
+    return !*title || (length >= PKG_HEADER_BYTES && header[54] == '-' &&
+        !memcmp(header + 55, title, 9) && header[64] == '_');
+}
+
+#endif

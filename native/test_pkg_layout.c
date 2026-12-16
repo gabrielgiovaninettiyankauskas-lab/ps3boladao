@@ -1,0 +1,29 @@
+#include "pkg_layout.h"
+#include <assert.h>
+
+int main(void)
+{
+    unsigned char header[PKG_HEADER_BYTES] = {
+        [0] = 0x7f, [1] = 'P', [2] = 'K', [3] = 'G',
+        [30] = 1, [38] = 0, [39] = 128, [47] = 96
+    };
+    assert(pkg_payload_length(header, sizeof header) == 256);
+    memcpy(header + 48, "UP0001-BKRM00001_00-0000000000000000", 36);
+    assert(pkg_matches_title(header, sizeof header, "BKRM00001"));
+    assert(!pkg_matches_title(header, sizeof header, "DRTR00001"));
+    assert(!pkg_matches_title(header, 40, "BKRM00001"));
+    assert(pkg_payload_length(header, sizeof header - 1) == 0);
+    header[0] = 0;
+    assert(pkg_payload_length(header, sizeof header) == 0);
+    header[0] = 0x7f;
+    header[47] = 129;
+    assert(pkg_payload_length(header, sizeof header) == 0);
+    header[47] = 0;
+    assert(pkg_payload_length(header, sizeof header) == 0);
+    header[47] = 96;
+    header[32] = 255;
+    assert(pkg_payload_length(header, sizeof header) == 0);
+    header[32] = 0;
+    header[24] = 255;
+    assert(pkg_payload_length(header, sizeof header) == 0);
+}

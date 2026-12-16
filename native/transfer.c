@@ -1,4 +1,5 @@
 #include "transfer.h"
+#include "pkg_layout.h"
 #include <cell/cell_fs.h>
 #include <http/https.h>
 #include <ssl/ssl.h>
@@ -14,20 +15,12 @@
 #include <unistd.h>
 
 #define RESERVE (256ULL * 1024 * 1024)
-#define LIMIT (16ULL * 1024 * 1024 * 1024)
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t thread;
 static bool joinable;
 static atomic_bool stop;
 static Transfer progress;
-
-static uint64_t package_length(const unsigned char *header)
-{
-    uint64_t size = 0;
-    for (unsigned i = 24; i < 32; ++i) size = (size << 8) | header[i];
-    return size;
-}
 
 bool storage_free(uint64_t *bytes)
 {
@@ -50,7 +43,17 @@ uint64_t package_bytes(const Game *game, bool partial)
     char file[160];
     struct stat info;
     path(file, sizeof file, game, partial);
-    return stat(file, &info) == 0 && S_ISREG(info.st_mode) ? (uint64_t)info.st_size : 0;
+    if (stat(file, &info) || !S_ISREG(info.st_mode) || info.st_size <= 0) return 0;
+    if (partial) return (uint64_t)info.st_size;
+    FILE *input = fopen(file, "rb");
+    if (!input) return 0;
+    unsigned char header[PKG_HEADER_BYTES];
+    const size_t count = fread(header, 1, sizeof header, input);
+    fclose(input);
+    return pkg_payload_length(header, count) == (uint64_t)info.st_size &&
+        (!game->expected_size || game->expected_size == (uint64_t)info.st_size) &&
+        pkg_matches_title(header, count, game->title_id)
+        ? (uint64_t)info.st_size : 0;
 }
 
 int remove_partial(const Game *game)
@@ -144,7 +147,7 @@ static void *download(void *argument)
         (rc = httpClientSetConnTimeout(client, 8000000)) < 0 ||
         (rc = httpClientSetSendTimeout(client, 8000000)) < 0 ||
         (rc = httpClientSetRecvTimeout(client, 8000000)) < 0 ||
-        (rc = httpClientSetUserAgent(client, "PS3-BOLADAO/0.1")) < 0) goto done;
+        (rc = httpClientSetUserAgent(client, "PS3-BOLADAO/0.1.1")) < 0) goto done;
     httpUri uri;
     if ((rc = httpUtilParseUri(&uri, game->url, NULL, 0, &uri_size)) < 0) goto done;
     if (!uri_size || uri_size > 4096 || !(uri_pool = malloc(uri_size))) {
@@ -159,7 +162,11 @@ static void *download(void *argument)
         (rc = httpResponseGetStatusCode(transaction, &status)) < 0) goto done;
     if (status != 200) { rc = status; value.code = 2; goto done; }
     if (httpResponseGetContentLength(transaction, &value.total) < 0) value.total = 0;
-    if (value.total > LIMIT) { value.code = 17; goto done; }
+    if (value.total > PKG_SIZE_LIMIT ||
+        (value.total && game->expected_size && value.total != game->expected_size)) {
+        value.code = 17;
+        goto done;
+    }
     if (!storage_free(&available)) { value.code = 10; goto done; }
     // Estimate: keep room for the PKG and one equally large installed copy.
     if (available < value.total * 2 + RESERVE) {
@@ -173,14 +180,14 @@ static void *download(void *argument)
     value.code = 8;
     publish(value);
     const time_t start = time(NULL);
-    unsigned char header[32];
+    unsigned char header[PKG_HEADER_BYTES];
     size_t header_size = 0;
     uint64_t declared_size = 0;
     while (!atomic_load(&stop)) {
         uint32_t count = 0;
         if ((rc = httpRecvResponse(transaction, buffer, sizeof buffer, &count)) < 0) goto done;
         if (!count) break;
-        if (count > sizeof buffer || value.received + count > LIMIT ||
+        if (count > sizeof buffer || value.received + count > PKG_SIZE_LIMIT ||
             (value.total && value.received + count > value.total)) {
             value.code = 5;
             goto done;
@@ -201,10 +208,10 @@ static void *download(void *argument)
             memcpy(header + header_size, buffer, copied);
             header_size += copied;
             if (header_size == sizeof header) {
-                declared_size = package_length(header);
-                if (memcmp(header, "\x7f" "PKG", 4) ||
-                    declared_size < 128 || declared_size > LIMIT ||
-                    (value.total && value.total != declared_size)) {
+                declared_size = pkg_payload_length(header, sizeof header);
+                if (!declared_size || (value.total && value.total != declared_size) ||
+                    (game->expected_size && game->expected_size != declared_size) ||
+                    !pkg_matches_title(header, header_size, game->title_id)) {
                     value.code = 17;
                     goto done;
                 }
