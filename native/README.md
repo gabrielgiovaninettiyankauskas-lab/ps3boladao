@@ -1,28 +1,22 @@
-# PS3 BOLADÃO 0.1
+# PS3 Boladão 0.3.0 · Prévia nativa
 
-Seu PS3. Um novo nível.
+## Homologação em console
 
-Esta é a primeira compilação nativa de teste. O PKG contém o executável PowerPC64, o ícone do XMB e os metadados com o identificador BOLD00001. O instalador e todos os arquivos contidos nele passaram por verificação estrutural no Windows. O arranque e a instalação ainda precisam de teste no PS3.
+1. Entre no perfil que possui o save do GTA San Andreas. No utilitário de dados salvos correspondente à edição, use Triângulo e copie o save para um pendrive quando disponível. Confira a cópia. Se a edição não oferecer uma cópia verificável, adie a homologação.
+2. Instale somente o PKG do Boladão, com ID `BOLD00001`. Use a configuração atual do console.
+3. Abra Bibliotecas com L1/R1 e importe uma fonte com X. Escolha um homebrew que ainda não esteja instalado. Observe a fila. Interrompa com Triângulo, reabra o app e confira a retomada. A fonte precisa confirmar um ETag forte e o intervalo para continuar do mesmo ponto.
+4. Quando terminar, pressione X para preparar o PKG. No XMB, instale o arquivo cujo nome começa com BOLD00001 e abra o homebrew pelo menu Jogo. Registre modelo, firmware, tipo de desbloqueio, resolução, título e resultado.
+5. Volte ao perfil original e confira que o San Andreas abre e reconhece o save. Registre apenas o resultado, sem compartilhar o save.
 
-## Instalação para teste
+O app lê nomes e metadados de jogos instalados. Os downloads, a fila, os catálogos e os parciais ficam em `/dev_hdd0/game/BOLD00001/USRDIR`. A preparação no XMB cria um arquivo novo em `/dev_hdd0/packages` com nome iniciado por BOLD00001. Se o destino já existir, o app recusa a cópia. A desinstalação do Boladão pelo XMB remove os dados privados do próprio app. A cópia preparada pode continuar no Gerenciador de Pacotes.
 
-1. Confira o SHA-256 fornecido no arquivo .sha256.
-2. Coloque o PKG na raiz de um pendrive FAT32 e conecte-o ao PS3 já configurado para homebrew.
-3. Se o console usa HEN, habilite-o como de costume.
-4. No menu Jogo, abra o Gerenciador de Pacotes, selecione Instalar Arquivos de Pacote e escolha o arquivo no pendrive.
-5. Abra PS3 BOLADÃO pelo XMB e use o tutorial exibido na primeira execução.
+## Fontes pessoais
 
-Use L1 e R1 para percorrer as seções. Use o direcional para navegar, X para confirmar, Círculo para voltar e Start para sair. A busca tem uma entrada por letras pelo controle. O catálogo vem com links para três jogos independentes distribuídos por Brewology e PS3 World. Os PKGs dos jogos são baixados pela rede do console.
+A aba Bibliotecas reserva oito posições para URLs pessoais HTTPS. X importa ou atualiza, Quadrado abre a cópia local e Triângulo edita a URL. Cada fonte aceita 512 títulos e 512 KiB. IDs de arquivo usam letras minúsculas, números e hífens. O identificador PS3 tem nove caracteres. O app preserva a lista válida anterior se uma atualização falhar.
 
-O download exige que o aplicativo fique aberto. Quando terminar, o PKG é gravado em /dev_hdd0/packages e o app indica a instalação pelo Gerenciador de Pacotes do XMB. O painel Limpeza pode apagar, após confirmação, os arquivos parciais criados para os itens deste catálogo. Para desinstalar jogos instalados, use o comando Excluir do próprio XMB.
+Em TSV ou CSV, use BOLADAO1 e o nome da fonte na primeira linha. As próximas linhas têm ID de arquivo, identificador PS3, nome, URL HTTPS, tamanho em bytes, região ALL/USA/EUR/JPN e SHA-256 opcional. Use 0 para tamanho desconhecido. Em CSV, campos com vírgulas ficam entre aspas.
 
-## Escopo desta compilação
-
-O executável implementa a interface escura em português, menu pelo controle, busca local, favoritos persistentes, catálogo pré-carregado, download interno em HTTPS, fila durante a sessão, barras baseadas em bytes, velocidade e tempo restante, verificação estrutural do arquivo, estimativa conservadora de espaço, leitura do espaço livre, inventário local por PARAM.SFO, limpeza confirmada, diagnóstico local e tutorial.
-
-O catálogo apenas referencia arquivos externos. A disponibilidade pelo PS3, a compatibilidade HTTPS dos servidores com o firmware e a instalação dos jogos precisam de ensaios de rede e de console. O SHA-256 da entrega cobre o próprio instalador. As entradas do catálogo ainda não têm SHA-256 verificado.
-
-Permanecem pendentes as capas oficiais, catálogo remoto e importação pelo controle, retomada HTTP, persistência da fila, integração com fila nativa e segundo plano, tamanhos por jogo instalado, desinstalação dentro do app, atualização automática, diagnóstico de firmware, exportação de logs e homologação de resolução, HEN e CFW.
+Em JSON, use o objeto com as chaves library e items que o site oferece para Brewology e PS3 World. As entradas usam id, title_id, name, download_url, download_size_bytes, region e sha256. O catálogo comercial offline é um índice informativo. Na prévia, firmware, instalação e execução ainda precisam de validação no console.
 
 ## Compilação reproduzível
 
@@ -40,9 +34,3 @@ O build gera primeiro o ELF e depois a estrutura do pacote. O SELF para ensaio n
 - Tiny3D e libfont3d, de Hermes. Bibliotecas gráficas empacotadas pelo SDK. Licença do PSL1GHT conforme o projeto Tiny3D. https://github.com/granberro/tiny3d
 - Pillow e Aileron Regular. Geração do ícone e dos glifos rasterizados. https://pillow.readthedocs.io/ e https://www.dotcolon.net/font/aileron
 - Backrooms: Fluorescent e Dirt Rich, de daedra000, e Nebulega, de Gadega. As páginas de publicação estão no catálogo.
-
-## Fontes no console
-
-Em Bibliotecas, X importa Brewology, PS3 World ou uma das duas fontes pessoais. Quadrado abre a cópia local. Cadastre a URL HTTPS com X no botão vazio ou edite com Triângulo. A atualização usa um snapshot TSV de até 256 entradas e 256 KiB. O formato tem cabeçalho BOLADAO1 seguido de tabulação e nome da biblioteca. Cada linha seguinte tem seis campos separados por tabulações e termina em quebra de linha, na ordem ID do arquivo, título PS3 de nove caracteres, nome, URL HTTPS do PKG, tamanho em bytes (0 quando desconhecido), região (ALL, USA, EUR ou JPN). IDs de arquivo usam letras minúsculas, números e hífens. A lista deve apontar para conteúdo que você tem autorização para distribuir.
-
-Em Downloads, X tenta de novo, Triângulo interrompe o download ativo e Quadrado remove a entrada interrompida da fila. Um PKG parcial só é reutilizado se o servidor confirmar o intervalo e o ETag forte do mesmo arquivo. O PS3 Boladão verifica a estrutura do PKG e o identificador do título. O Gerenciador de Pacotes do XMB é responsável pela instalação.
