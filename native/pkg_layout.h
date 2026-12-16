@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <inttypes.h>
 #include <ctype.h>
+#include <stdbool.h>
 
 #define PKG_HEADER_BYTES 96
 #define PKG_SIZE_LIMIT (64ULL * 1024 * 1024 * 1024)
