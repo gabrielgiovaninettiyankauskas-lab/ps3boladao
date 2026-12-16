@@ -46,7 +46,9 @@ static bool add_item(Library *result, const char *const fields[7])
         if (!strcmp(fields[1], result->items[i].title)) return true;
         if (!strcmp(fields[0], result->items[i].id)) return false;
     }
-    if (result->count == LIBRARY_LIMIT) return false;
+    /* Fonte maior que o teto: mantem os primeiros LIBRARY_LIMIT titulos
+       em vez de descartar a biblioteca inteira. */
+    if (result->count == LIBRARY_LIMIT) return true;
     LibraryItem *item = &result->items[result->count++];
     strcpy(item->id, fields[0]);
     strcpy(item->title, fields[1]);

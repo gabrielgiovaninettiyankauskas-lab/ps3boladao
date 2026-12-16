@@ -18,10 +18,12 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
-#include <pthread.h>
-#include <stdatomic.h>
+#include <stdarg.h>
+#include <unistd.h>
 
-SYS_PROCESS_PARAM(1001, 0x30000);
+/* 1 MiB de stack para a thread principal: as telas usam buffers locais
+   grandes e a inicialização roda nela, em etapas, sem thread auxiliar. */
+SYS_PROCESS_PARAM(1001, 0x100000);
 
 static const Game bundled[] = {
 #include "catalog.h"
@@ -94,7 +96,9 @@ static bool download_return;
 static int selected_game = -1, active_game = -1, cleanup = -1;
 static unsigned pending[QUEUE_LIMIT], pending_count;
 static bool favorites[GAME_COUNT], installed_readable, quit, loaded_storage, exit_confirm;
-static atomic_bool startup_done;
+static bool font_ready, pad_ready, callback_ready;
+static FILE *boot_log_file;
+static void boot_log(const char *format, ...);
 static char search[13], notice[128];
 static unsigned letter, frame;
 static uint64_t free_bytes;
@@ -146,7 +150,7 @@ static void mount_source(unsigned source, const Library *library)
     }
 }
 
-static void load_sources(void)
+static void load_library_sources(void)
 {
     memcpy(catalog, bundled, sizeof bundled);
     for (unsigned source = 1; source < SOURCE_COUNT; ++source) {
@@ -168,11 +172,21 @@ static void load_sources(void)
         if (!stat(path, &info) && library_read(path, &incoming)) {
             mount_source(source, &incoming);
             source_updated[source] = info.st_mtim.tv_sec;
+            boot_log("biblioteca %u: %u titulos", source, sources[source - 1].count);
+        } else {
+            boot_log("biblioteca %u: sem copia local valida", source);
         }
     }
     mark_duplicates();
+}
+
+static void load_pkgi(void)
+{
     pkgi_games = calloc(PKGI_LIMIT, sizeof *pkgi_games);
-    if (!pkgi_games) return;
+    if (!pkgi_games) {
+        boot_log("pkgi: sem memoria para o catalogo; seguindo sem ele");
+        return;
+    }
     pkgi_count = pkgi_read("/dev_hdd0/game/NP00PKGI3/USRDIR", pkgi_games, &pkgi_truncated);
     for (unsigned i = 0; i < pkgi_count; ++i) {
         PkgiGame *item = &pkgi_games[i];
@@ -181,6 +195,7 @@ static void load_sources(void)
             .version = "", .url = item->url, .source = "", .notice = "",
             .expected_size = item->bytes, .region = item->region, .sha256 = item->sha256};
     }
+    boot_log("pkgi: %u jogos%s", pkgi_count, pkgi_truncated ? " (limite atingido)" : "");
 }
 
 static void panel(float x, float y, float w, float h, uint32_t top, uint32_t bottom)
@@ -227,6 +242,7 @@ static bool cover(const Game *game, unsigned slot, float x, float y, float w, fl
 
 static void label(int x, int y, int size, uint32_t color, const char *utf8)
 {
+    if (!font_ready) return;
     char display[180];
     size_t n = 0;
     const unsigned char *src = (const unsigned char *)utf8;
@@ -244,6 +260,84 @@ static void label(int x, int y, int size, uint32_t color, const char *utf8)
     SetFontSize(size * 5 / 8, size);
     SetFontColor(color, 0);
     DrawString(x, y, display);
+}
+
+/* tiny3d_Clear desliga alpha test e blend a cada frame; o sample oficial
+   do tiny3d reativa os dois logo depois de cada Clear. Sem isso os glifos
+   da fonte viram retangulos opacos e as capas perdem a transparencia. */
+static void frame_begin(uint32_t clear_argb)
+{
+    tiny3d_Clear(clear_argb, TINY3D_CLEAR_ALL);
+    tiny3d_AlphaTest(1, 0x10, TINY3D_ALPHA_FUNC_GEQUAL);
+    tiny3d_BlendFunc(1, TINY3D_BLEND_FUNC_SRC_RGB_SRC_ALPHA |
+                     TINY3D_BLEND_FUNC_SRC_ALPHA_SRC_ALPHA,
+                     TINY3D_BLEND_FUNC_DST_RGB_ONE_MINUS_SRC_ALPHA |
+                     TINY3D_BLEND_FUNC_DST_ALPHA_ZERO,
+                     TINY3D_BLEND_RGB_FUNC_ADD | TINY3D_BLEND_ALPHA_FUNC_ADD);
+    tiny3d_Project2D();
+}
+
+/* Log de inicializacao: somente dentro da pasta do proprio app.
+   Cada linha e gravada e sincronizada na hora, para sobreviver a um
+   travamento na etapa seguinte. */
+static void boot_log(const char *format, ...)
+{
+    if (!boot_log_file) return;
+    va_list args;
+    va_start(args, format);
+    vfprintf(boot_log_file, format, args);
+    va_end(args);
+    fputc('\n', boot_log_file);
+    fflush(boot_log_file);
+    fsync(fileno(boot_log_file));
+}
+
+#define BOOT_STAGES 8
+static const uint32_t boot_tints[BOOT_STAGES] = {
+    0xff20133b, /* 0 video (cor da 0.4.1) */
+    0xff0b2a4a, /* 1 fonte */
+    0xff0b3a2a, /* 2 controle */
+    0xff3a2a0b, /* 3 instalados */
+    0xff2a0b3a, /* 4 bibliotecas */
+    0xff3a0b2a, /* 5 pkgi */
+    0xff0b3a3a, /* 6 favoritos e fila */
+    0xff0b1023  /* 7 menu */
+};
+static const char *const boot_names[BOOT_STAGES] = {
+    "Video", "Fonte", "Controle", "Jogos instalados",
+    "Bibliotecas", "Jogos do PKGi", "Favoritos e fila", "Menu"
+};
+
+/* Marcador de etapa: a cor de fundo muda a cada etapa e os blocos acendem
+   um a um. Nao depende da fonte; uma foto da tela identifica a etapa. */
+static void boot_screen(unsigned stage)
+{
+    if (stage >= BOOT_STAGES) stage = BOOT_STAGES - 1;
+    frame_begin(boot_tints[stage]);
+    for (unsigned i = 0; i < BOOT_STAGES; ++i) {
+        const uint32_t color = i <= stage ? palette[i % 3] : 0x2a3350ff;
+        panel(154 + 68 * (int)i, 300, 56, 56, color, color);
+    }
+    label(246, 150, 48, WHITE, "PS3 BOLADÃO");
+    label(246, 215, 19, LAVENDER, "Preparando suas bibliotecas...");
+    char line[64];
+    snprintf(line, sizeof line, "Etapa %u de %u: %s", stage + 1, BOOT_STAGES,
+             boot_names[stage]);
+    label(246, 248, 17, CYAN, line);
+    label(246, 390, 15, MUTED, "Start ou Círculo  Voltar ao XMB");
+    label(744, 470, 13, LAVENDER, "0.4.2");
+    tiny3d_Flip();
+}
+
+static bool boot_exit_requested(void)
+{
+    cellSysutilCheckCallback();
+    if (quit) return true;
+    if (!pad_ready) return false;
+    padData input = {0};
+    return ioPadGetData(0, &input) == 0 && input.len > PAD_BUTTON_OFFSET_DIGITAL2 &&
+        ((input.button[PAD_BUTTON_OFFSET_DIGITAL1] & PAD_CTRL_START) ||
+         (input.button[PAD_BUTTON_OFFSET_DIGITAL2] & PAD_CTRL_CIRCLE));
 }
 
 static void wrap(int x, int y, int size, unsigned columns, const char *value)
@@ -439,7 +533,7 @@ static void nav(void)
         snprintf(storage, sizeof storage, "%s livres no PS3", size);
     } else snprintf(storage, sizeof storage, "Armazenamento indisponível");
     label(404, 67, 16, loaded_storage && free_bytes < 1073741824 ? WARNING : CYAN, storage);
-    label(744, 69, 13, LAVENDER, "0.4.1");
+    label(744, 69, 13, LAVENDER, "0.4.2");
 }
 
 static bool busy(Transfer state);
@@ -639,7 +733,7 @@ static void content(Transfer state)
 {
     if (selected_game >= 0) { details(); return; }
     if (tab <= FAVORITES || tab == PKGI) {
-        unsigned indices[GAME_COUNT];
+        static unsigned indices[GAME_COUNT];
         const unsigned count = game_list(indices);
         if (tab == PKGI) {
             char line[86];
@@ -702,7 +796,8 @@ static void content(Transfer state)
     }
     if (tab == CLEANUP) {
         label(42, 117, 17, MUTED, "Remova arquivos parciais gerados pelo PS3 BOLADÃO.");
-        unsigned indices[GAME_COUNT], count = 0;
+        static unsigned indices[GAME_COUNT];
+        unsigned count = 0;
         for (unsigned j = 0; j < GAME_COUNT; ++j)
             if (catalog[j].id) indices[count++] = j;
         for (unsigned i = 0; i < 5 && selection / 5 * 5 + i < count; ++i) {
@@ -750,7 +845,7 @@ static void content(Transfer state)
         return;
     }
     if (tab == COMMERCIAL) {
-        unsigned indices[COMMERCIAL_COUNT];
+        static unsigned indices[COMMERCIAL_COUNT];
         const unsigned count = commercial_list(indices);
         char line[100];
         snprintf(line, sizeof line, "[%s] + %c  |  %u fichas  |  Página %u/%u",
@@ -1052,12 +1147,12 @@ static void on_input(unsigned primary, unsigned buttons)
         else if ((buttons & PAD_CTRL_TRIANGLE) && selection >= 3) edit_source(selection);
     } else if (tab == COMMERCIAL) {
         search_input(primary, buttons);
-        unsigned indices[COMMERCIAL_COUNT];
+        static unsigned indices[COMMERCIAL_COUNT];
         const unsigned count = commercial_list(indices);
         if ((primary & PAD_CTRL_LEFT) && selection) --selection;
         if ((primary & PAD_CTRL_RIGHT) && selection + 1 < count) ++selection;
     } else if (tab <= FAVORITES || tab == PKGI) {
-        unsigned indices[GAME_COUNT];
+        static unsigned indices[GAME_COUNT];
         if (tab == SEARCH || tab == PKGI || (tab == LIBRARY && library_filter)) search_input(primary, buttons);
         if (tab == SEARCH || tab == LIBRARY) {
             if (primary & PAD_CTRL_SELECT) { region_filter = (region_filter + 1) % 5; selection = 0; }
@@ -1087,7 +1182,8 @@ static void on_input(unsigned primary, unsigned buttons)
     } else if (tab == STORAGE && buttons & PAD_CTRL_CROSS) change_page(CLEANUP);
     else if (tab == INSTALLED || tab == CLEANUP) {
         if (tab == INSTALLED && (buttons & PAD_CTRL_SQUARE)) refresh_installed();
-        unsigned indices[GAME_COUNT], count = installed_count;
+        static unsigned indices[GAME_COUNT];
+        unsigned count = installed_count;
         if (tab == CLEANUP) {
             count = 0;
             for (unsigned i = 0; i < GAME_COUNT; ++i)
@@ -1135,74 +1231,93 @@ static void system_callback(uint64_t status, uint64_t param, void *context)
     }
 }
 
-static void *read_startup(void *argument)
-{
-    (void)argument;
-    refresh_installed();
-    load_sources();
-    favorites_io(false);
-    queue_load();
-    atomic_store_explicit(&startup_done, true, memory_order_release);
-    return NULL;
-}
-
 int main(void)
 {
-    if (tiny3d_Init(1024 * 1024) < 0) return 1;
-    tiny3d_Clear(0xff20133b, TINY3D_CLEAR_ALL);
+    /* Etapa 0: video. Primeira tela antes de qualquer leitura de disco,
+       catalogo ou rede: so Clear + Flip, que ja funcionavam na 0.4.1. */
+    bool first_run = false;
+    bool startup_complete = false;
+    FILE *welcome = NULL;
+    const int video = tiny3d_Init(1024 * 1024);
+    if (video < 0) return 1;
+    tiny3d_Clear(boot_tints[0], TINY3D_CLEAR_ALL);
     tiny3d_Flip();
-    unsigned char *texture = tiny3d_AllocTexture(1024 * 1024);
-    if (!texture) return 2;
-    ResetFont();
-    AddFontFromBitmapArray(bitmap, texture, 32, 255, 16, 32, 8, BIT7_FIRST_PIXEL);
+
+    boot_log_file = fopen(APP_DATA "/boot.log", "wb");
+    boot_log("PS3 BOLADAO 0.4.2-preview boot");
+    boot_log("etapa 0 video: tiny3d_Init=%d", video);
+    /* Se o log nao abrir, o app continua: os marcadores visuais valem. */
+
+    /* Etapa 1: fonte. A textura da fonte usa 229504 bytes; 512 KiB basta. */
+    boot_screen(1);
+    boot_log("etapa 1 fonte: inicio");
+    unsigned char *texture = tiny3d_AllocTexture(512 * 1024);
+    if (texture) {
+        ResetFont();
+        unsigned char *next = AddFontFromBitmapArray(bitmap, texture, 32, 255,
+                                                     16, 32, 8, BIT7_FIRST_PIXEL);
+        SetCurrentFont(0);
+        SetFontZ(0.0f);
+        font_ready = true;
+        boot_log("etapa 1 fonte: ok, textura usada=%ld bytes",
+                 (long)(next - texture));
+    } else {
+        boot_log("etapa 1 fonte: AllocTexture falhou; seguindo sem texto");
+    }
     cover_memory = tiny3d_AllocTexture(3 * COVER_BYTES);
-    tiny3d_BlendFunc(1, TINY3D_BLEND_FUNC_SRC_RGB_SRC_ALPHA |
-                     TINY3D_BLEND_FUNC_SRC_ALPHA_ONE,
-                     TINY3D_BLEND_FUNC_DST_RGB_ONE_MINUS_SRC_ALPHA |
-                     TINY3D_BLEND_FUNC_DST_ALPHA_ZERO,
-                     TINY3D_BLEND_RGB_FUNC_ADD | TINY3D_BLEND_ALPHA_FUNC_ADD);
-    if (ioPadInit(7) != 0) return 3;
-    if (cellSysutilRegisterCallback(0, system_callback, NULL) != 0) { ioPadEnd(); return 4; }
-    bool startup_received = false;
-    bool startup_failed = false;
-    pthread_t initialization;
-    /* Publish a visible start screen before reading packages or catalogues. */
-    tiny3d_Clear(0xff20133b, TINY3D_CLEAR_ALL);
-    tiny3d_Project2D();
-    label(246, 198, 48, WHITE, "PS3 BOLADÃO");
-    label(244, 265, 19, LAVENDER, "Preparando suas bibliotecas...");
-    tiny3d_Flip();
-    if (pthread_create(&initialization, NULL, read_startup, NULL)) {
-        memcpy(catalog, bundled, sizeof bundled);
-        startup_failed = true;
-        atomic_store_explicit(&startup_done, true, memory_order_release);
-    }
-    while (!atomic_load_explicit(&startup_done, memory_order_acquire)) {
-        cellSysutilCheckCallback();
-        padData input = {0};
-        if (quit || (ioPadGetData(0, &input) == 0 && input.len > PAD_BUTTON_OFFSET_DIGITAL2 &&
-            ((input.button[PAD_BUTTON_OFFSET_DIGITAL1] & PAD_CTRL_START) ||
-             (input.button[PAD_BUTTON_OFFSET_DIGITAL2] & PAD_CTRL_CIRCLE)))) {
-            /* Terminate the process without waiting for blocked storage I/O. */
-            exit(0);
-        }
-        tiny3d_Clear(0xff20133b, TINY3D_CLEAR_ALL);
-        tiny3d_Project2D();
-        label(246, 198, 48, WHITE, "PS3 BOLADÃO");
-        label(244, 265, 19, LAVENDER, "Preparando suas bibliotecas...");
-        label(244, 301, 15, MUTED, "Start ou Círculo  Voltar ao XMB");
-        tiny3d_Flip();
-    }
-    if (!startup_failed) {
-        pthread_join(initialization, NULL);
-        startup_received = true;
-    }
+    boot_log("etapa 1 capas: %s", cover_memory ? "ok" : "sem memoria RSX");
+
+    /* Etapa 2: controle e callback do sistema (slot 0; o tiny3d usa o 3). */
+    boot_screen(2);
+    boot_log("etapa 2 controle: inicio");
+    const int pad = ioPadInit(7);
+    pad_ready = pad == 0;
+    const int callback = cellSysutilRegisterCallback(0, system_callback, NULL);
+    callback_ready = callback == 0;
+    boot_log("etapa 2 controle: ioPadInit=%d callback=%d", pad, callback);
+    if (!pad_ready)
+        snprintf(notice, sizeof notice, "Controle indisponivel. Use o botao PS para sair.");
+
+    /* Etapas 3 a 6: leitura local em etapas limitadas, na thread principal,
+       com marcador visivel e log antes de cada uma. Sem thread de startup:
+       se algo travar, a cor/blocos da tela e a ultima linha do boot.log
+       identificam a etapa. Start/Circulo/PS sai entre etapas. */
+    boot_screen(3);
+    boot_log("etapa 3 instalados: inicio");
+    refresh_installed();
+    boot_log("etapa 3 instalados: %u titulos, leitura %s", installed_count,
+             installed_readable ? "ok" : "indisponivel");
+    if (boot_exit_requested()) goto shutdown;
+
+    boot_screen(4);
+    boot_log("etapa 4 bibliotecas: inicio");
+    load_library_sources();
+    boot_log("etapa 4 bibliotecas: ok");
+    if (boot_exit_requested()) goto shutdown;
+
+    boot_screen(5);
+    boot_log("etapa 5 pkgi: inicio");
+    load_pkgi();
+    boot_log("etapa 5 pkgi: ok");
+    if (boot_exit_requested()) goto shutdown;
+
+    boot_screen(6);
+    boot_log("etapa 6 favoritos e fila: inicio");
+    favorites_io(false);
+    queue_load();
+    boot_log("etapa 6 favoritos e fila: %u na fila", pending_count);
+    startup_complete = true;
+
+    /* Etapa 7: menu. Abre mesmo sem rede, sem catalogo ou sem PKGi. */
     tab = pkgi_count ? PKGI : HOME;
-    if (startup_failed) snprintf(notice, sizeof notice, "Bibliotecas locais indisponíveis.");
-    FILE *welcome = fopen(APP_DATA "/welcome", "rb");
-    const bool first_run = welcome == NULL;
+    welcome = fopen(APP_DATA "/welcome", "rb");
+    first_run = welcome == NULL;
     if (welcome) fclose(welcome);
     if (first_run) tab = HELP;
+    boot_screen(7);
+    boot_log("etapa 7 menu: aba=%u primeira_execucao=%d", tab, first_run);
+    if (boot_exit_requested()) goto shutdown;
+
     unsigned last_primary = 0, last_buttons = 0;
     while (!quit) {
         cellSysutilCheckCallback();
@@ -1230,8 +1345,7 @@ int main(void)
             if (pending_count) { next_download(); state = transfer_snapshot(); }
             else if (saved_completed != active_game) { queue_save(true); saved_completed = active_game; }
         }
-        tiny3d_Clear(0xff0b1023, TINY3D_CLEAR_ALL);
-        tiny3d_Project2D();
+        frame_begin(boot_tints[7]);
         panel(0, 0, 848, 512, 0x0a1023ff, 0x161335ff);
         nav();
         content(state);
@@ -1249,15 +1363,18 @@ int main(void)
         tiny3d_Flip();
         ++frame;
     }
+shutdown:
+    boot_log("encerrando: quit=%d", quit);
     transfer_shutdown();
-    if (startup_received)
+    if (startup_complete)
         queue_save(active_game >= 0 && package_bytes(&catalog[active_game], false));
     free(pkgi_games);
     if (first_run) {
         welcome = fopen(APP_DATA "/welcome", "wb");
         if (welcome) fclose(welcome);
     }
-    cellSysutilUnregisterCallback(0);
-    ioPadEnd();
+    if (callback_ready) cellSysutilUnregisterCallback(0);
+    if (pad_ready) ioPadEnd();
+    if (boot_log_file) fclose(boot_log_file);
     return 0;
 }

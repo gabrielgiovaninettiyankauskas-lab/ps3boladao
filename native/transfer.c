@@ -500,7 +500,15 @@ static bool start_worker(const Game *game, bool exporting)
     }
     atomic_store(&stop, false);
     publish((Transfer){.state = exporting ? EXPORTING : CONNECTING});
-    int result = pthread_create(&thread, NULL, exporting ? export_package : download, (void *)game);
+    /* O padrao do pthread neste SDK e 64 KiB; download/exportacao usam
+       buffers de 32 KiB e hash de 16 KiB na pilha, alem das bibliotecas
+       de rede. 512 KiB da margem real e e honrado pelo shim do librt. */
+    pthread_attr_t attributes;
+    pthread_attr_init(&attributes);
+    pthread_attr_setstacksize(&attributes, 512 * 1024);
+    int result = pthread_create(&thread, &attributes,
+                                exporting ? export_package : download, (void *)game);
+    pthread_attr_destroy(&attributes);
     if (result) {
         publish((Transfer){.state = FAILED, .code = 18, .detail = result});
         return false;
