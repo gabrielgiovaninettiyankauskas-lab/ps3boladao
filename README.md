@@ -4,15 +4,15 @@
 
 [![Verificação do projeto](https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao/actions/workflows/validacao.yml/badge.svg)](https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao/actions/workflows/validacao.yml)
 
-Central homebrew para PS3. A prévia 0.4.2 corrige a abertura em etapas visíveis com diagnóstico em `boot.log`, mantendo fontes Brewology e PS3 World, oito fontes pessoais, catálogo comercial informativo, aba do PKGi, fila persistente e download verificado quando a fonte fornece SHA-256.
+Central homebrew para PS3. A prévia 0.4.3 traz a tela de carregamento futurista do Boladão, com porcentagem real de 0% a 100% ligada às etapas da abertura e tela de erro que diz o que falhou (código `BOL-BOOT-NN`), mantendo fontes Brewology e PS3 World, oito fontes pessoais, catálogo comercial informativo, aba do PKGi, fila persistente e download verificado quando a fonte fornece SHA-256.
 
-- [Baixar a prévia 0.4.2 e conferir o SHA-256](https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao/releases/tag/v0.4.2-preview)
-- [Rollback: prévia 0.4.1](https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao/releases/tag/v0.4.1-preview)
+- [Baixar a prévia 0.4.3 e conferir o SHA-256](https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao/releases/tag/v0.4.3-preview)
+- [Rollback: prévia 0.4.2](https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao/releases/tag/v0.4.2-preview)
 - [Site oficial e tutorial](https://ps3boladao.netlify.app/#tutorial)
 - [Roteiro de homologação e configuração das fontes](native/README.md)
 - [Histórico](CHANGELOG.md)
 
-Instalação, navegação, rede e execução em HEN e CFW ainda precisam de ensaio físico. A 0.4.1 mostrou tela azul sem menu no PS3 físico; a 0.4.2 abre em 8 etapas com cor e blocos próprios, grava `boot.log` somente na pasta do app e mantém Start/Círculo para voltar ao XMB durante a abertura.
+Instalação, navegação, rede e execução em HEN e CFW ainda precisam de ensaio físico. A 0.4.1 mostrou tela azul sem menu no PS3 físico; a 0.4.2 refez a abertura em 8 etapas diagnosticáveis e a 0.4.3 transforma essas etapas na tela de carregamento com porcentagem, barra neon e tela de erro, gravando `boot.log` somente na pasta do app e mantendo Start/Círculo para voltar ao XMB durante a abertura.
 
 ## Desenvolvimento
 
@@ -33,4 +33,4 @@ Para atualizar o snapshot, execute `python3 scripts/import-wikidata.py` e, em se
 
 Faça uma cópia verificável do save do GTA San Andreas no perfil original. Consulte o roteiro em [Homologação em console](native/README.md#homologação-em-console) e o [tutorial oficial do Boladão](https://ps3boladao.netlify.app/#tutorial). A prévia mantém downloads privados e prepara uma cópia com nome próprio para instalação pelo XMB.
 
-A prévia 0.4.0 acrescenta a aba Jogos do PKGi, as capas na ficha do jogo e os ícones dos títulos já instalados. A 0.4.1 tentou corrigir a tela preta e mostrou tela azul sem menu. A 0.4.2 refaz a abertura em etapas diagnosticáveis, sem thread de startup. [Release 0.4.2](https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao/releases/tag/v0.4.2-preview) · [Release 0.4.1 (rollback)](https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao/releases/tag/v0.4.1-preview) · [Release 0.4.0](https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao/releases/tag/v0.4.0-preview).
+A prévia 0.4.0 acrescenta a aba Jogos do PKGi, as capas na ficha do jogo e os ícones dos títulos já instalados. A 0.4.1 tentou corrigir a tela preta e mostrou tela azul sem menu. A 0.4.2 refaz a abertura em etapas diagnosticáveis, sem thread de startup. A 0.4.3 adiciona a tela de carregamento futurista com porcentagem real e a tela de erro com código. [Release 0.4.3](https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao/releases/tag/v0.4.3-preview) · [Release 0.4.2 (rollback)](https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao/releases/tag/v0.4.2-preview) · [Release 0.4.0](https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao/releases/tag/v0.4.0-preview).

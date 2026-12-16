@@ -1,5 +1,13 @@
 # Histórico
 
+## 0.4.3-preview
+
+- Tela de carregamento futurista do PS3 Boladão: fundo azul-noite/violeta com grade, partículas e scanlines, logo, porcentagem grande em dígitos neon (visível mesmo se a fonte falhar), barra larga com gradiente ciano→violeta, brilho na ponta e marcas das 8 etapas.
+- Porcentagem honesta, ligada às etapas reais da abertura (vídeo 0–8, fonte/capas 8–16, controle 16–24, instalados 24–38, bibliotecas 38–62 com sub-progresso por fonte, PKGi 62–84, favoritos/fila 84–93, menu 93–100). Nunca mostra 100% antes de terminar; X pula a animação, Start/Círculo volta ao XMB.
+- Tela de erro futurista: avisos não fatais da abertura (fonte, capas, controle, callback, jogos instalados, biblioteca corrompida, memória do PKGi, armazenamento) são coletados e mostrados ao chegar em 100%, com código `BOL-BOOT-NN`, etapa, explicação em português e o caminho do `boot.log`. X continua para o menu; Círculo/Start volta ao XMB. PKGi ausente é opcional e não vira erro.
+- Diagnóstico da 0.4.2 preservado: etapas na thread principal, `boot.log` sincronizado somente em `BOLD00001/USRDIR`, blend/alpha por frame, stacks explícitas. Nenhum jogo, save ou licença é alterado.
+- Teste de host novo para o mapa etapa→porcentagem e códigos de erro. Aguardando confirmação em PS3 físico; a 0.4.2 continua publicada para rollback.
+
 ## 0.4.2-preview
 
 - Inicialização determinística em 8 etapas na thread principal, sem thread de startup: cada etapa muda a cor de fundo, acende um bloco e grava uma linha sincronizada em `boot.log`, somente na pasta do próprio app (`BOLD00001/USRDIR`). Uma foto da tela ou o log identificam onde parou.
