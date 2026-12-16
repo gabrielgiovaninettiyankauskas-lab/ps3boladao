@@ -128,7 +128,7 @@ def main():
     run(bin_dir / ('make_self_npdrm' + exe), elf, package / 'USRDIR/EBOOT.BIN', CONTENT_ID)
     sfo = ElementTree.parse(bin_dir / 'sfo.xml')
     for field in ('APP_VER', 'VERSION'):
-        sfo.find(f"value[@name='{field}']").text = '04.16'
+        sfo.find(f"value[@name='{field}']").text = '04.17'
     template = build / 'sfo.xml'
     sfo.write(template, encoding='utf-8', xml_declaration=True)
     run(bin_dir / ('sfo' + exe), '--title', 'PS3 BOLADÃO', '--appid', TITLE_ID,
