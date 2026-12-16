@@ -1,0 +1,649 @@
+#include "transfer.h"
+#include <tiny3d.h>
+#include <libfont.h>
+#include <io/pad.h>
+#include <cell/sysutil.h>
+#include <sys/process.h>
+#include <sys/stat.h>
+#include <ctype.h>
+#include <dirent.h>
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+SYS_PROCESS_PARAM(1001, 0x10000);
+
+static Game catalog[] = {
+#include "catalog.h"
+};
+static unsigned char bitmap[] = {
+#include "font.h"
+};
+#define GAME_COUNT (sizeof catalog / sizeof catalog[0])
+#define LIST_LIMIT 256
+#define WHITE 0xf2f4ffff
+#define MUTED 0xaab7d4ff
+#define CYAN 0x57ebffff
+#define PANEL 0x141d37ff
+#define LAVENDER 0xa6a3ffff
+#define WARNING 0xffac81ff
+
+static const uint32_t palette[] = {0x9153f8ff, 0x087f90ff, 0x5456d9ff};
+typedef enum { HOME, LIBRARY, SEARCH, FAVORITES, DOWNLOADS, INSTALLED, STORAGE,
+               CLEANUP, SOURCES, HELP, DIAG, PAGE_COUNT } Page;
+static const char *tabs[] = {
+    "Início", "Biblioteca", "Pesquisar", "Favoritos", "Downloads", "Meus jogos",
+    "Armazenamento", "Limpeza", "Bibliotecas", "Tutorial", "Diagnóstico"
+};
+typedef struct { char id[10], title[96], version[12]; } Installed;
+static Installed installed[LIST_LIMIT];
+static unsigned installed_count, selection, tab, previous_tab;
+static int selected_game = -1, active_game = -1, cleanup = -1;
+static unsigned pending[GAME_COUNT], pending_count;
+static bool favorites[GAME_COUNT], installed_readable, quit, loaded_storage, exit_confirm;
+static bool opening = true;
+static char search[13], notice[128];
+static unsigned letter, frame;
+static uint64_t free_bytes;
+static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ";
+
+static void panel(float x, float y, float w, float h, uint32_t top, uint32_t bottom)
+{
+    tiny3d_SetPolygon(TINY3D_QUADS);
+    tiny3d_VertexPos(x, y, 10); tiny3d_VertexColor(top);
+    tiny3d_VertexPos(x + w, y, 10); tiny3d_VertexColor(top);
+    tiny3d_VertexPos(x + w, y + h, 10); tiny3d_VertexColor(bottom);
+    tiny3d_VertexPos(x, y + h, 10); tiny3d_VertexColor(bottom);
+    tiny3d_End();
+}
+
+static void label(int x, int y, int size, uint32_t color, const char *utf8)
+{
+    char display[180];
+    size_t n = 0;
+    const unsigned char *src = (const unsigned char *)utf8;
+    while (*src && n + 1 < sizeof display) {
+        unsigned ch = *src++;
+        if ((ch == 0xc2 || ch == 0xc3) && *src >= 0x80 && *src <= 0xbf) {
+            ch = ((ch & 3) << 6) | (*src++ & 63);
+        } else if (ch >= 0x80) {
+            while ((*src & 0xc0) == 0x80) ++src;
+            ch = '?';
+        }
+        display[n++] = ch >= 32 ? (char)ch : ' ';
+    }
+    display[n] = '\0';
+    SetFontSize(size * 5 / 8, size);
+    SetFontColor(color, 0);
+    DrawString(x, y, display);
+}
+
+static void wrap(int x, int y, int size, unsigned columns, const char *value)
+{
+    char line[128];
+    while (*value) {
+        const char *end = value, *space = NULL;
+        unsigned count = 0;
+        while (*end && count < columns && (size_t)(end - value) < sizeof line - 4) {
+            if (*end == ' ') space = end;
+            ++end;
+            while (((unsigned char)*end & 0xc0) == 0x80) ++end;
+            ++count;
+        }
+        if (*end && *end != ' ' && space) end = space;
+        size_t used = (size_t)(end - value);
+        memcpy(line, value, used);
+        line[used] = '\0';
+        label(x, y, size, MUTED, line);
+        y += size + 3;
+        value = end;
+        while (*value == ' ') ++value;
+    }
+}
+
+static uint16_t get16(const unsigned char *p)
+{
+    return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
+}
+
+static uint32_t get32(const unsigned char *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+           ((uint32_t)p[3] << 24);
+}
+
+static void read_sfo(Installed *item)
+{
+    unsigned char data[8192];
+    char path[72];
+    snprintf(path, sizeof path, "/dev_hdd0/game/%s/PARAM.SFO", item->id);
+    FILE *file = fopen(path, "rb");
+    if (!file) return;
+    const size_t size = fread(data, 1, sizeof data, file);
+    fclose(file);
+    if (size < 20 || memcmp(data, "\0PSF", 4)) return;
+    size_t keys = get32(data + 8), values = get32(data + 12), entries = get32(data + 16);
+    if (keys >= values || values > size || entries > (size - 20) / 16) return;
+    for (size_t i = 0; i < entries; ++i) {
+        const unsigned char *row = data + 20 + i * 16;
+        unsigned key = get16(row), length = get32(row + 4), offset = get32(row + 12);
+        if (key >= values - keys || offset > size - values ||
+            length > size - values - offset || get16(row + 2) != 0x0204)
+            continue;
+        const char *name = (const char *)data + keys + key;
+        if (!memchr(name, 0, values - keys - key)) continue;
+        const char *value = (const char *)data + values + offset;
+        if (!memchr(value, 0, length)) continue;
+        if (!strcmp(name, "TITLE")) snprintf(item->title, sizeof item->title, "%.90s", value);
+        if (!strcmp(name, "APP_VER")) snprintf(item->version, sizeof item->version, "%.10s", value);
+    }
+}
+
+static void refresh_installed(void)
+{
+    installed_count = 0;
+    DIR *dir = opendir("/dev_hdd0/game");
+    installed_readable = dir != NULL;
+    if (!dir) return;
+    struct dirent *entry;
+    while (installed_count < LIST_LIMIT && (entry = readdir(dir))) {
+        if (strlen(entry->d_name) != 9) continue;
+        size_t i = 0;
+        while (i < 9 && isalnum((unsigned char)entry->d_name[i])) ++i;
+        if (i != 9) continue;
+        Installed item = {0};
+        char boot_path[72];
+        memcpy(item.id, entry->d_name, 9);
+        snprintf(boot_path, sizeof boot_path, "/dev_hdd0/game/%s/USRDIR/EBOOT.BIN", item.id);
+        struct stat info;
+        if (stat(boot_path, &info) != 0 || !S_ISREG(info.st_mode)) continue;
+        read_sfo(&item);
+        if (!*item.title) memcpy(item.title, item.id, sizeof item.id);
+        installed[installed_count++] = item;
+    }
+    closedir(dir);
+}
+
+static bool game_installed(const Game *game)
+{
+    if (!*game->title_id) return false;
+    for (unsigned i = 0; i < installed_count; ++i)
+        if (!strcmp(installed[i].id, game->title_id)) return true;
+    return false;
+}
+
+static void favorites_io(bool write)
+{
+    const char *file = APP_DATA "/favorites.bin";
+    const char *temporary = APP_DATA "/favorites.tmp";
+    FILE *stream = fopen(write ? temporary : file, write ? "wb" : "rb");
+    if (!stream) {
+        if (write) snprintf(notice, sizeof notice, "BOL-010  Falha ao salvar favoritos.");
+        return;
+    }
+    uint8_t bytes[GAME_COUNT] = {0};
+    if (write) {
+        for (unsigned i = 0; i < GAME_COUNT; ++i) bytes[i] = favorites[i];
+        const bool wrote = fwrite(bytes, 1, sizeof bytes, stream) == sizeof bytes;
+        const int closed = fclose(stream);
+        if (!wrote || closed || rename(temporary, file))
+            snprintf(notice, sizeof notice, "BOL-010  Falha ao salvar favoritos.");
+    } else {
+        if (fread(bytes, 1, sizeof bytes, stream) == sizeof bytes)
+            for (unsigned i = 0; i < GAME_COUNT; ++i) favorites[i] = bytes[i] == 1;
+        fclose(stream);
+    }
+}
+
+static unsigned game_list(unsigned *indices)
+{
+    unsigned count = 0;
+    for (unsigned i = 0; i < GAME_COUNT; ++i) {
+        if (tab == FAVORITES && !favorites[i]) continue;
+        if (tab == SEARCH && *search) {
+            size_t length = strlen(search);
+            const char *match = catalog[i].name;
+            while (*match && strncasecmp(match, search, length)) ++match;
+            if (!*match) continue;
+        }
+        indices[count++] = i;
+    }
+    return count;
+}
+
+static void format_size(char *out, size_t size, uint64_t bytes)
+{
+    if (bytes >= (1ULL << 30)) snprintf(out, size, "%.2f GB", (double)bytes / (1ULL << 30));
+    else if (bytes >= (1ULL << 20)) snprintf(out, size, "%.1f MB", (double)bytes / (1ULL << 20));
+    else if (bytes >= 1024) snprintf(out, size, "%.1f KB", (double)bytes / 1024);
+    else snprintf(out, size, "%" PRIu64 " B", bytes);
+}
+
+static void nav(void)
+{
+    panel(31, 26, 786, 74, 0x202347ff, 0x141a34ff);
+    panel(31, 26, 5, 74, CYAN, 0x8b5cffff);
+    label(48, 33, 33, WHITE, "PS3 BOLADÃO");
+    label(50, 70, 15, LAVENDER, "Seu PS3. Um novo nível.");
+    label(404, 36, 23, WHITE, tabs[tab]);
+    char storage[70], size[32];
+    if (loaded_storage) {
+        format_size(size, sizeof size, free_bytes);
+        snprintf(storage, sizeof storage, "%s livres no PS3", size);
+    } else snprintf(storage, sizeof storage, "Armazenamento indisponível");
+    label(404, 67, 16, loaded_storage && free_bytes < 1073741824 ? WARNING : CYAN, storage);
+    label(744, 69, 13, LAVENDER, "0.1");
+}
+
+static bool busy(Transfer state);
+
+static void card(const Game *game, unsigned index, int x, bool focus)
+{
+    panel(x, 171, 246, 223, focus ? CYAN : 0x34426aff, focus ? 0xb574ffff : 0x253254ff);
+    panel(x + 3, 174, 240, 217, 0x141b36ff, 0x101730ff);
+    panel(x + 12, 184, 222, 96, palette[index % 3], 0x121a38ff);
+    label(x + 23, 214, 22, WHITE, game->category);
+    label(x + 22, 251, 13, WHITE, game->author);
+    label(x + 12, 289, 17, WHITE, game->name);
+    label(x + 12, 320, 14, MUTED, favorites[index] ? "Favorito" : "Jogo independente");
+    label(x + 12, 354, 15, focus ? CYAN : LAVENDER, focus ? "X  Ver jogo" : game->version);
+}
+
+static void details(void)
+{
+    const Game *game = &catalog[selected_game];
+    panel(40, 125, 225, 286, palette[selected_game % 3], 0x131932ff);
+    label(54, 192, 22, WHITE, game->category);
+    label(54, 227, 17, WHITE, game->author);
+    label(282, 132, 25, WHITE, game->name);
+    wrap(282, 179, 17, 48, game->description);
+    char line[100], size[32];
+    snprintf(line, sizeof line, "Versão %s  |  PS3 desbloqueado", game->version);
+    label(282, 253, 16, LAVENDER, line);
+    label(282, 279, 16, MUTED, "Tamanho consultado antes de gravar o PKG.");
+    const uint64_t bytes = package_bytes(game, false);
+    if (game_installed(game)) label(282, 337, 18, CYAN, "Instalado. Abra o jogo no menu do PS3.");
+    else if (bytes) {
+        format_size(size, sizeof size, bytes);
+        snprintf(line, sizeof line, "PKG salvo (%s). Instale pelo XMB.", size);
+        label(282, 337, 18, CYAN, line);
+    } else if (busy(transfer_snapshot())) {
+        bool queued = active_game == selected_game;
+        for (unsigned i = 0; i < pending_count; ++i)
+            queued = queued || pending[i] == (unsigned)selected_game;
+        label(282, 337, 18, CYAN, queued ? "X  Acompanhar download" : "X  Adicionar à fila");
+    } else label(282, 337, 18, CYAN, "X  Baixar jogo");
+    label(282, 369, 16, LAVENDER, favorites[selected_game] ?
+          "Triângulo  Remover dos favoritos" : "Triângulo  Adicionar aos favoritos");
+}
+
+static bool busy(Transfer state)
+{
+    return state.state == CONNECTING || state.state == DOWNLOADING;
+}
+
+static const char *problem(int code)
+{
+    switch (code) {
+    case 1: return "Confira a internet e a data do console.";
+    case 2: return "O servidor recusou o download. Tente mais tarde.";
+    case 4: return "Libere espaço no painel Limpeza.";
+    case 5: return "Arquivo incompleto. Tente baixar de novo.";
+    case 10: return "Confira o armazenamento do PS3.";
+    case 12: return "A validação do certificado falhou.";
+    case 17: return "O servidor não retornou um PKG válido.";
+    case 18: return "Feche o aplicativo e tente novamente.";
+    default: return "Confira a biblioteca e tente novamente.";
+    }
+}
+
+static void downloads(Transfer state)
+{
+    char line[130], received[28], total[28], speed[28];
+    if (active_game < 0) {
+        label(42, 141, 20, MUTED, "Escolha um título na biblioteca.");
+        return;
+    }
+    panel(40, 128, 768, 273, PANEL, 0x101630ff);
+    label(60, 143, 27, WHITE, catalog[active_game].name);
+    if (state.state == CONNECTING) label(60, 201, 20, CYAN, "Conectando ao servidor...");
+    if (state.state == DOWNLOADING) {
+        format_size(received, sizeof received, state.received);
+        format_size(total, sizeof total, state.total);
+        format_size(speed, sizeof speed, state.speed);
+        if (state.total) {
+            unsigned percent = (unsigned)(100 * state.received / state.total);
+            if (percent > 100) percent = 100;
+            snprintf(line, sizeof line, "%s de %s | %u%%", received, total, percent);
+            panel(60, 238, 690, 12, 0x303d61ff, 0x303d61ff);
+            if (percent) panel(60, 238, 6.9f * percent, 12, CYAN, 0x8265ffff);
+        } else {
+            snprintf(line, sizeof line, "%s baixados | Total desconhecido", received);
+            panel(60, 238, 690, 12, 0x303d61ff, 0x303d61ff);
+            panel(60 + (frame * 2u) % 615u, 238, 75, 12, CYAN, 0x8265ffff);
+        }
+        label(60, 201, 19, CYAN, line);
+        if (state.total > state.received && state.speed)
+            snprintf(line, sizeof line, "%s/s | ~%" PRIu64 " s restantes",
+                     speed, (state.total - state.received) / state.speed);
+        else snprintf(line, sizeof line, "%s/s", speed);
+        label(60, 271, 17, WHITE, line);
+    }
+    if (busy(state)) {
+        label(60, 319, 17, WARNING, "Mantenha o PS3 BOLADÃO aberto durante o download.");
+        label(60, 354, 15, MUTED, "Triângulo  Interromper");
+    }
+    if (state.state == FAILED) {
+        snprintf(line, sizeof line, "BOL-%03d | Detalhe %08X", state.code, (unsigned)state.detail);
+        label(60, 192, 21, WARNING, line);
+        wrap(60, 230, 16, 64, problem(state.code));
+        if (state.missing) {
+            format_size(received, sizeof received, state.missing);
+            snprintf(line, sizeof line, "Libere pelo menos %s (estimativa).", received);
+            label(60, 265, 17, WHITE, line);
+        }
+        label(60, 326, 16, CYAN, "X  Tentar do início    Triângulo  Abrir limpeza");
+    }
+    if (state.state == PAUSED) {
+        label(60, 201, 20, WARNING, "Download interrompido");
+        label(60, 244, 17, MUTED, "A próxima tentativa começa do início.");
+        label(60, 326, 16, CYAN, "X  Tentar do início    Triângulo  Abrir limpeza");
+    }
+    if (state.state == COMPLETE) {
+        label(60, 201, 20, CYAN, "PKG salvo no armazenamento interno");
+        wrap(60, 241, 16, 64, "Volte ao XMB. Em Jogo, abra o Gerenciador de Pacotes e procure o arquivo no armazenamento interno.");
+    }
+    if (pending_count) {
+        snprintf(line, sizeof line, "Fila: %u | Próximo: %s",
+                 pending_count, catalog[pending[0]].name);
+        label(42, 417, 15, CYAN, line);
+    }
+}
+
+static void content(Transfer state)
+{
+    if (selected_game >= 0) { details(); return; }
+    if (tab <= FAVORITES) {
+        unsigned indices[GAME_COUNT];
+        const unsigned count = game_list(indices);
+        if (tab == SEARCH) {
+            char line[78];
+            snprintf(line, sizeof line, "Busca: [%s]   Letra: %c", search, alphabet[letter]);
+            label(42, 116, 18, CYAN, line);
+            label(42, 141, 14, MUTED, "Cima/Baixo: letra   Quadrado: inserir   Triângulo: apagar");
+        } else label(42, 121, 18, WHITE, tab == FAVORITES ? "Seus favoritos" : "Jogos independentes");
+        if (!count) label(42, 182, 19, MUTED, "Nenhum jogo encontrado.");
+        const unsigned first = selection / 3 * 3;
+        for (unsigned i = first; i < first + 3 && i < count; ++i)
+            card(&catalog[indices[i]], indices[i], 42 + 259 * (int)(i - first), i == selection);
+        return;
+    }
+    if (tab == DOWNLOADS) { downloads(state); return; }
+    if (tab == INSTALLED) {
+        char line[76];
+        snprintf(line, sizeof line, "%u títulos identificados | Quadrado: atualizar", installed_count);
+        label(42, 116, 17, CYAN, installed_readable ? line : "Acesso à lista de jogos indisponível.");
+        const unsigned first = selection / 6 * 6;
+        for (unsigned i = first; i < first + 6 && i < installed_count; ++i) {
+            int y = 155 + 41 * (int)(i - first);
+            panel(42, y, 765, 37, i == selection ? 0x30466aff : PANEL, PANEL);
+            label(52, y + 6, 17, WHITE, installed[i].title);
+            snprintf(line, sizeof line, "%s  %s", installed[i].id, installed[i].version);
+            label(643, y + 7, 13, LAVENDER, line);
+        }
+        if (!installed_count && installed_readable) label(42, 166, 18, MUTED, "Nenhum título identificado.");
+        return;
+    }
+    if (tab == STORAGE) {
+        label(43, 131, 24, WHITE, "Disco interno");
+        label(43, 176, 18, MUTED, "Espaço livre atualizado no painel superior.");
+        label(43, 208, 18, MUTED, "A instalação pode precisar de espaço além do PKG.");
+        label(43, 262, 18, CYAN, "X  Abrir limpeza");
+        return;
+    }
+    if (tab == CLEANUP) {
+        label(42, 117, 17, MUTED, "Remova arquivos parciais gerados pelo PS3 BOLADÃO.");
+        for (unsigned i = 0; i < GAME_COUNT && i < 5; ++i) {
+            const unsigned index = selection / 5 * 5 + i;
+            if (index >= GAME_COUNT) break;
+            int y = 151 + 43 * (int)i;
+            char size[32];
+            format_size(size, sizeof size, package_bytes(&catalog[index], true));
+            panel(42, y, 765, 38, index == selection ? 0x30466aff : PANEL, PANEL);
+            label(52, y + 7, 16, WHITE, catalog[index].name);
+            label(653, y + 7, 16, CYAN, size);
+        }
+        label(42, 380, 15, LAVENDER, "Para remover um jogo instalado: XMB > Jogo > Triângulo > Excluir.");
+        return;
+    }
+    if (tab == SOURCES) {
+        label(42, 133, 22, WHITE, "Brewology  /  PS3 World");
+        for (unsigned i = 0; i < GAME_COUNT && i < 5; ++i)
+            label(42, 184 + 32 * (int)i, 15, MUTED, catalog[i].source);
+        return;
+    }
+    if (tab == HELP) {
+        const char *steps[] = {
+            "1. L1 e R1 trocam de seção. X confirma. Círculo volta.",
+            "2. Abra Biblioteca e escolha um jogo.",
+            "3. Pressione X para baixar e acompanhe em Downloads.",
+            "4. Mantenha o aplicativo aberto durante o download.",
+            "5. Instale pelo Gerenciador de Pacotes no XMB.",
+            "6. Em Limpeza, apague arquivos parciais se faltar espaço."
+        };
+        for (unsigned i = 0; i < sizeof steps / sizeof *steps; ++i)
+            label(42, 133 + 34 * (int)i, 17, i % 2 ? MUTED : WHITE, steps[i]);
+        return;
+    }
+    label(42, 131, 21, WHITE, "Diagnóstico local");
+    label(42, 180, 17, loaded_storage ? CYAN : WARNING,
+          loaded_storage ? "Disco interno acessível" : "BOL-010  Disco interno indisponível");
+    label(42, 222, 16, MUTED, "Teste de rede disponível ao baixar um título.");
+    if (state.code) {
+        char line[78];
+        snprintf(line, sizeof line, "Último erro: BOL-%03d | Detalhe %08X", state.code, (unsigned)state.detail);
+        label(42, 267, 17, WARNING, line);
+    }
+}
+
+static void change_page(unsigned page)
+{
+    previous_tab = tab;
+    tab = page;
+    selection = 0;
+    selected_game = -1;
+    *notice = 0;
+    if (page == INSTALLED) refresh_installed();
+}
+
+static unsigned dequeue(unsigned position)
+{
+    const unsigned index = pending[position];
+    --pending_count;
+    memmove(pending + position, pending + position + 1,
+            (pending_count - position) * sizeof pending[0]);
+    return index;
+}
+
+static void on_input(unsigned primary, unsigned buttons)
+{
+    if (opening) {
+        if (primary || buttons) opening = false;
+        return;
+    }
+    const Transfer state = transfer_snapshot();
+    if (exit_confirm || cleanup >= 0) {
+        if (buttons & PAD_CTRL_CROSS) {
+            if (exit_confirm) quit = true;
+            else if (!busy(state)) {
+                int result = remove_partial(&catalog[cleanup]);
+                snprintf(notice, sizeof notice, "%s", result == 0 ?
+                         "Arquivo parcial removido." : "BOL-016  Falha ao remover arquivo parcial.");
+                loaded_storage = storage_free(&free_bytes);
+            }
+        }
+        if (buttons & (PAD_CTRL_CROSS | PAD_CTRL_CIRCLE)) {
+            exit_confirm = false;
+            cleanup = -1;
+        }
+        return;
+    }
+    if (primary & PAD_CTRL_START) { exit_confirm = true; return; }
+    if (buttons & PAD_CTRL_L1) { change_page((tab + PAGE_COUNT - 1) % PAGE_COUNT); return; }
+    if (buttons & PAD_CTRL_R1) { change_page((tab + 1) % PAGE_COUNT); return; }
+    if (buttons & PAD_CTRL_CIRCLE) {
+        if (selected_game >= 0) selected_game = -1;
+        else if (tab != HOME) change_page(previous_tab == tab ? HOME : previous_tab);
+        else exit_confirm = true;
+        return;
+    }
+    if (selected_game >= 0) {
+        const Game *game = &catalog[selected_game];
+        if (buttons & PAD_CTRL_TRIANGLE) {
+            favorites[selected_game] = !favorites[selected_game];
+            favorites_io(true);
+        }
+        if ((buttons & PAD_CTRL_CROSS) && !game_installed(game) && !package_bytes(game, false)) {
+            if (!busy(state)) {
+                active_game = selected_game;
+                for (unsigned i = 0; i < pending_count; ++i) {
+                    if (pending[i] == (unsigned)selected_game) { dequeue(i); break; }
+                }
+                transfer_start(game);
+            } else if (active_game != selected_game) {
+                bool queued = false;
+                for (unsigned i = 0; i < pending_count; ++i)
+                    queued = queued || pending[i] == (unsigned)selected_game;
+                if (!queued && pending_count < GAME_COUNT)
+                    pending[pending_count++] = (unsigned)selected_game;
+            }
+            change_page(DOWNLOADS);
+        }
+        return;
+    }
+    if (tab <= FAVORITES) {
+        unsigned indices[GAME_COUNT];
+        if (tab == SEARCH) {
+            size_t length = strlen(search);
+            if (primary & PAD_CTRL_UP) letter = (letter + sizeof alphabet - 2) % (sizeof alphabet - 1);
+            if (primary & PAD_CTRL_DOWN) letter = (letter + 1) % (sizeof alphabet - 1);
+            if ((buttons & PAD_CTRL_SQUARE) && length < sizeof search - 1) {
+                search[length] = alphabet[letter]; search[length + 1] = 0; selection = 0;
+            }
+            if ((buttons & PAD_CTRL_TRIANGLE) && length) { search[length - 1] = 0; selection = 0; }
+        }
+        unsigned count = game_list(indices);
+        if ((primary & PAD_CTRL_LEFT) && selection) --selection;
+        if ((primary & PAD_CTRL_RIGHT) && selection + 1 < count) ++selection;
+        if ((buttons & PAD_CTRL_CROSS) && selection < count) selected_game = (int)indices[selection];
+    } else if (tab == DOWNLOADS && active_game >= 0) {
+        if (buttons & PAD_CTRL_TRIANGLE) {
+            if (busy(state)) transfer_pause();
+            else change_page(CLEANUP);
+        } else if ((buttons & PAD_CTRL_CROSS) && (state.state == FAILED || state.state == PAUSED))
+            transfer_start(&catalog[active_game]);
+    } else if (tab == STORAGE && buttons & PAD_CTRL_CROSS) change_page(CLEANUP);
+    else if (tab == INSTALLED || tab == CLEANUP) {
+        if (tab == INSTALLED && (buttons & PAD_CTRL_SQUARE)) refresh_installed();
+        const unsigned count = tab == CLEANUP ? GAME_COUNT : installed_count;
+        if (selection >= count) selection = 0;
+        if ((primary & PAD_CTRL_UP) && selection) --selection;
+        if ((primary & PAD_CTRL_DOWN) && selection + 1 < count) ++selection;
+        if (tab == CLEANUP && (buttons & PAD_CTRL_CROSS) && !busy(state) &&
+            package_bytes(&catalog[selection], true))
+            cleanup = (int)selection;
+    }
+}
+
+static void system_callback(uint64_t status, uint64_t param, void *context)
+{
+    (void)param; (void)context;
+    if (status == CELL_SYSUTIL_REQUEST_EXITGAME) quit = true;
+}
+
+int main(void)
+{
+    if (tiny3d_Init(1024 * 1024) < 0) return 1;
+    unsigned char *texture = tiny3d_AllocTexture(1024 * 1024);
+    if (!texture) return 2;
+    ResetFont();
+    AddFontFromBitmapArray(bitmap, texture, 32, 255, 16, 32, 8, BIT7_FIRST_PIXEL);
+    tiny3d_BlendFunc(1, TINY3D_BLEND_FUNC_SRC_RGB_SRC_ALPHA |
+                     TINY3D_BLEND_FUNC_SRC_ALPHA_ONE,
+                     TINY3D_BLEND_FUNC_DST_RGB_ONE_MINUS_SRC_ALPHA |
+                     TINY3D_BLEND_FUNC_DST_ALPHA_ZERO,
+                     TINY3D_BLEND_RGB_FUNC_ADD | TINY3D_BLEND_ALPHA_FUNC_ADD);
+    if (ioPadInit(7) != 0) return 3;
+    if (cellSysutilRegisterCallback(0, system_callback, NULL) != 0) { ioPadEnd(); return 4; }
+    refresh_installed();
+    favorites_io(false);
+    FILE *welcome = fopen(APP_DATA "/welcome", "rb");
+    const bool first_run = welcome == NULL;
+    if (welcome) fclose(welcome);
+    if (first_run) tab = HELP;
+    unsigned last_primary = 0, last_buttons = 0;
+    while (!quit) {
+        cellSysutilCheckCallback();
+        if (frame >= 54) opening = false;
+        if (frame % 60 == 0) loaded_storage = storage_free(&free_bytes);
+        padData data = {0};
+        if (ioPadGetData(0, &data) == 0 && data.len > 0) {
+            unsigned primary = data.button[PAD_BUTTON_OFFSET_DIGITAL1];
+            const unsigned buttons = data.button[PAD_BUTTON_OFFSET_DIGITAL2];
+            if (data.len > PAD_BUTTON_OFFSET_ANALOG_LEFT_Y) {
+                unsigned x = data.button[PAD_BUTTON_OFFSET_ANALOG_LEFT_X];
+                unsigned y = data.button[PAD_BUTTON_OFFSET_ANALOG_LEFT_Y];
+                if (x && x < 65) primary |= PAD_CTRL_LEFT;
+                if (x > 191) primary |= PAD_CTRL_RIGHT;
+                if (y && y < 65) primary |= PAD_CTRL_UP;
+                if (y > 191) primary |= PAD_CTRL_DOWN;
+            }
+            on_input(primary & ~last_primary, buttons & ~last_buttons);
+            last_primary = primary; last_buttons = buttons;
+        }
+        Transfer state = transfer_snapshot();
+        while (state.state == COMPLETE && pending_count) {
+            unsigned index = dequeue(0);
+            if (!game_installed(&catalog[index]) && !package_bytes(&catalog[index], false)) {
+                active_game = (int)index;
+                transfer_start(&catalog[index]);
+                state = transfer_snapshot();
+                break;
+            }
+        }
+        tiny3d_Clear(0xff0b1023, TINY3D_CLEAR_ALL);
+        tiny3d_Project2D();
+        panel(0, 0, 848, 512, 0x0a1023ff, 0x161335ff);
+        nav();
+        content(state);
+        if (*notice) label(42, 427, 14, WARNING, notice);
+        panel(32, 456, 785, 28, PANEL, PANEL);
+        label(44, 461, 15, LAVENDER, "L1/R1  Seções    X  Confirmar    Círculo  Voltar    Start  Sair");
+        if (exit_confirm || cleanup >= 0) {
+            panel(108, 158, 632, 170, CYAN, 0x855bfaff);
+            panel(112, 162, 624, 162, 0x141f3aff, 0x10172eff);
+            label(132, 182, 23, WHITE, cleanup >= 0 ? "Remover arquivo parcial?" : "Sair do aplicativo?");
+            label(132, 226, 16, MUTED, cleanup >= 0 ? catalog[cleanup].name :
+                  busy(state) ? "Sair interrompe o download atual." : "Você voltará ao menu do PS3.");
+            label(132, 270, 17, CYAN, "X  Confirmar    Círculo  Cancelar");
+        }
+        if (opening) {
+            panel(0, 0, 848, 512, 0x0a1023ff, 0x20133bff);
+            label(246, 198, 48, WHITE, "PS3 BOLADÃO");
+            label(262, 265, 24, LAVENDER, "Seu PS3. Um novo nível.");
+            panel(247, 309, 5.2f * frame + 3, 4, CYAN, 0x9867ffff);
+        }
+        tiny3d_Flip();
+        ++frame;
+    }
+    transfer_shutdown();
+    if (first_run) {
+        welcome = fopen(APP_DATA "/welcome", "wb");
+        if (welcome) fclose(welcome);
+    }
+    cellSysutilUnregisterCallback(0);
+    ioPadEnd();
+    return 0;
+}

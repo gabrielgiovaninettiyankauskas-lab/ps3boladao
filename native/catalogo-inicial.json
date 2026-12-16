@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "items": [
+    {
+      "id": "backrooms-fluorescent",
+      "title_id": "BKRM00001",
+      "name": "Backrooms: Fluorescent",
+      "author": "daedra000",
+      "category": "Terror",
+      "description": "Explore ambientes gerados a cada partida e encontre uma saída enquanto descobre como evitar as criaturas.",
+      "version": "1.00",
+      "download_url": "https://store.brewology.com/dl/28530/backrooms-fluorescent-v1.00_brewology_com.pkg",
+      "source_url": "https://store.brewology.com/ps3/backrooms-fluorescent/",
+      "download_size_bytes": null,
+      "installed_size_bytes": null,
+      "sha256": null,
+      "cover_url": null
+    },
+    {
+      "id": "dirt-rich",
+      "title_id": null,
+      "name": "Dirt Rich",
+      "author": "daedra000",
+      "category": "Exploração",
+      "description": "Pilote uma perfuratriz, venda os minérios coletados e melhore o equipamento para explorar camadas mais profundas.",
+      "version": "2.00",
+      "download_url": "https://dl.ps3.world/homebrewgames/dirt-rich-v2.00.pkg",
+      "source_url": "https://ps3.world/homebrew-games",
+      "download_size_bytes": null,
+      "installed_size_bytes": null,
+      "sha256": null,
+      "cover_url": null
+    },
+    {
+      "id": "nebulega",
+      "title_id": null,
+      "name": "Nebulega",
+      "author": "Gadega",
+      "category": "Ação",
+      "description": "Jogo independente para PS3 em pré-lançamento.",
+      "version": "0.2.0-alpha",
+      "download_url": "https://store.brewology.com/dl/28954/Nebulega_brewology_com.pkg",
+      "source_url": "https://store.brewology.com/ps3/nebulega/",
+      "download_size_bytes": null,
+      "installed_size_bytes": null,
+      "sha256": null,
+      "cover_url": null
+    }
+  ]
+}
