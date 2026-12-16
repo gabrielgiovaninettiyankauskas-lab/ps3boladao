@@ -21,7 +21,7 @@ jobs:
         run: cc -std=c17 -Wall -Wextra -Werror native/test_pkg_layout.c -o "$RUNNER_TEMP/pkg-test" && "$RUNNER_TEMP/pkg-test"
       - name: Detectar arquivos locais acidentais
         run: |
-          if git ls-files | grep -Ei '(^|/)(\.env($|\.)|node_modules/|\.netlify/)|\.(pem|p12|key|pup|pkg|self)$'; then
+          if git ls-files | grep -Ev '^site/assets/downloads/PS3_BOLADAO_(preview|0_1_2_preview)\.pkg$' | grep -Ei '(^|/)(\.env($|\.)|node_modules/|\.netlify/)|\.(pem|p12|key|pup|pkg|self)$'; then
             exit 1
           fi
   native:

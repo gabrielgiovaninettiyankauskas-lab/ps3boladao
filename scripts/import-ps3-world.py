@@ -1,9 +1,11 @@
 """Import an allowlist of author-distributed PKGs after checking actual bytes."""
 import hashlib
+import argparse
 import json
 import struct
 from pathlib import Path
 from urllib.request import HTTPRedirectHandler, build_opener
+from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "native" / "catalogo-inicial.json"
@@ -15,7 +17,7 @@ CANDIDATES = (
     ("what-remains", "What Remains", "Iodine Dynamics", "Aventura", "NES", "NS0001-RXWHR8040_00-What%20Remains.pkg", "Homebrew original de NES.", "Inclui emulador no PKG."),
     ("miner-mole", "Miner Mole", "Geri", "Plataforma", "Mega Drive", "SG0001-RXMML8045_00-Miner%20Mole-A0100-V0100.pkg", "Plataforma homebrew original de Mega Drive.", "Inclui emulador no PKG."),
 )
-LIMIT = 256 * 1024 * 1024
+LIMIT = 512 * 1024 * 1024
 
 
 class DirectDownload(HTTPRedirectHandler):
@@ -23,8 +25,9 @@ class DirectDownload(HTTPRedirectHandler):
         return None
 
 
-def read_package(url):
-    with build_opener(DirectDownload()).open(url, timeout=35) as stream:
+def read_package(url, local=None):
+    name = unquote(url.rsplit("/", 1)[-1])
+    with ((local / name).open("rb") if local else build_opener(DirectDownload()).open(url, timeout=35)) as stream:
         header = stream.read(96)
         if len(header) != 96 or header[:4] != b"\x7fPKG":
             raise ValueError("cabeçalho incorreto")
@@ -47,6 +50,9 @@ def read_package(url):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--local-dir", type=Path)
+    args = parser.parse_args()
     catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
     ids = {item["title_id"] for item in catalog["items"]}
     slugs = {item["id"] for item in catalog["items"]}
@@ -55,7 +61,7 @@ def main():
             continue
         url = BASE + asset
         try:
-            title, size, digest = read_package(url)
+            title, size, digest = read_package(url, args.local_dir)
             if title in ids:
                 raise ValueError("identificador duplicado")
         except (OSError, ValueError) as exc:

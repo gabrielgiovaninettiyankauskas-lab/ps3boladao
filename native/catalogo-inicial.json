@@ -47,6 +47,62 @@
       "installed_size_bytes": null,
       "sha256": "8c22196b1c7cdf01c66b4e5fc50d3e67b6acd6e18df6f2a111b8a9b5f008be20",
       "cover_url": null
+    },
+    {
+      "id": "grid-siege",
+      "title_id": "GSIG00001",
+      "name": "Grid Siege",
+      "author": "daedra000",
+      "category": "Ação",
+      "description": "Sobrevivência em arenas.",
+      "notice": null,
+      "version": "2.7.2",
+      "download_url": "https://dl.ps3.world/homebrewgames/gridsiege%20%28v2.7.2%29.pkg",
+      "source_url": "https://ps3.world/homebrew-games",
+      "download_size_bytes": 30353088,
+      "sha256": "fecdadbd58f398d228b2e3244ce4e82c380a26558ecdffc241ec1035ed4acc4c"
+    },
+    {
+      "id": "ps3sweeperplus",
+      "title_id": "MINESWEEP",
+      "name": "PS3Sweeper+",
+      "author": "AcidNT3.1",
+      "category": "Puzzle",
+      "description": "Campo minado com campanha e modo livre.",
+      "notice": null,
+      "version": "0.51",
+      "download_url": "https://dl.ps3.world/homebrewgames/ps3sweeperplus-v0.51.pkg",
+      "source_url": "https://ps3.world/homebrew-games",
+      "download_size_bytes": 331887936,
+      "sha256": "5e5908225b2eacdaa77b683181853aa9514d0e25aa719e0386d3d95646b6c600"
+    },
+    {
+      "id": "what-remains",
+      "title_id": "RXWHR8040",
+      "name": "What Remains",
+      "author": "Iodine Dynamics",
+      "category": "Aventura",
+      "description": "Homebrew original de NES.",
+      "notice": "Inclui emulador no PKG.",
+      "version": "NES",
+      "download_url": "https://dl.ps3.world/homebrewgames/NS0001-RXWHR8040_00-What%20Remains.pkg",
+      "source_url": "https://ps3.world/homebrew-games",
+      "download_size_bytes": 39630400,
+      "sha256": "982fb0c3c6af5d998116aee8355cd6444b0cf292c7b082895c43bcb38cebb3ee"
+    },
+    {
+      "id": "miner-mole",
+      "title_id": "RXMML8045",
+      "name": "Miner Mole",
+      "author": "Geri",
+      "category": "Plataforma",
+      "description": "Plataforma homebrew original de Mega Drive.",
+      "notice": "Inclui emulador no PKG.",
+      "version": "Mega Drive",
+      "download_url": "https://dl.ps3.world/homebrewgames/SG0001-RXMML8045_00-Miner%20Mole-A0100-V0100.pkg",
+      "source_url": "https://ps3.world/homebrew-games",
+      "download_size_bytes": 11908800,
+      "sha256": "4994632a0dba29f301726488227d7e7b63712426320cc82d3da2a19323d65b38"
     }
   ]
 }

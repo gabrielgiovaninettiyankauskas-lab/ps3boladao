@@ -46,11 +46,11 @@ test('site, links internos, recursos, SEO, 404 e robots', async () => {
     const release = JSON.parse(await readFile(new URL('../site/release.json', import.meta.url), 'utf8'));
     if (release.public) {
       for (const name of [release.pkg, release.zip])
-        assert.ok(html.includes('/releases/download/' + release.tag + '/' + name));
+        assert.ok(html.includes((release.direct ? '/assets/downloads/' : '/releases/download/' + release.tag + '/') + name));
       assert.ok(html.includes(release.sha256));
     }
     assert.doesNotMatch(html, /__[A-Z]+__/);
-    assert.doesNotMatch(html, /<script(?! type="application\/ld\+json"| src="\/assets\/bibliotecas\.js" defer)/);
+    assert.doesNotMatch(html, /<script(?! type="application\/ld\+json"| id="catalogo-script")/);
     for (const [, path] of html.matchAll(/href="\/(bibliotecas\/[a-z-]+\.json)"/g)) {
       const library = JSON.parse(await readFile(new URL(path, output), 'utf8'));
       assert.equal(library.schema, 1);

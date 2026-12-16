@@ -43,7 +43,12 @@ export async function build(output, env = process.env) {
       !/^[a-f0-9]{64}$/.test(release.sha256) || typeof release.public !== 'boolean') {
     throw new Error('Metadados do pré-release inválidos');
   }
-  const assets = repo + '/releases/download/' + release.tag + '/';
+  const assets = release.direct ? '/assets/downloads/' : repo + '/releases/download/' + release.tag + '/';
+  if (release.direct) {
+    const binary = await readFile(new URL('assets/downloads/' + release.pkg, source));
+    if (createHash('sha256').update(binary).digest('hex') !== release.sha256)
+      throw new Error('SHA-256 do instalador público divergente');
+  }
   const download = release.public
     ? `<a class="button primary" href="${assets}${release.pkg}">Baixar PKG gratuito ↓</a>
        <a class="button outline" href="${assets}${release.zip}">ZIP completo ↓</a>`
@@ -76,14 +81,23 @@ export async function build(output, env = process.env) {
   const libraryLinks = groups.map(group => `<li><strong>${group.name}</strong> · ${group.games} jogos · ${group.count} conteúdos · <a href="/bibliotecas/${group.id}.json" download>Baixar biblioteca</a></li>`).join('\n');
   const options = groups.map(group => `<option value="${group.id}">${group.name}</option>`).join('');
   const page = await readFile(new URL('index.html', source), 'utf8');
+  const search = (await readFile(new URL('assets/bibliotecas.js', source), 'utf8')).replaceAll('\r\n', '\n').trim();
+  const policy = await readFile(new URL('../netlify.toml', import.meta.url), 'utf8');
+  const searchHash = createHash('sha256').update(search).digest('base64');
+  if (!policy.includes(`'sha256-${searchHash}'`)) throw new Error('Hash CSP da busca divergente');
   await writeFile(new URL('index.html', output), page.replaceAll('__ORIGIN__', origin)
     .replaceAll('__VERSION__', release.version)
+    .replace('__CATALOG_SCRIPT__', () => search)
     .replace('__CATALOG_CARDS__', await catalogCards(groups))
     .replace('__LIBRARY_LINKS__', libraryLinks).replace('__LIBRARY_OPTIONS__', options)
     .replaceAll('__STYLESHEET__', '/' + stylePath)
     .replaceAll('__REPO__', repo).replace('__DOWNLOAD__', download).replace('__CHECKSUM__', checksum));
   const notFound = await readFile(new URL('404.html', source), 'utf8');
   await writeFile(new URL('404.html', output), notFound.replaceAll('__STYLESHEET__', '/' + stylePath));
+  if (release.public) {
+    await writeFile(new URL('leve.html', output),
+      `<!DOCTYPE html><html lang="pt-BR"><meta charset="utf-8"><title>PS3 Boladão</title><h1>PS3 Boladão ${release.version}</h1><p><a href="${assets}${release.pkg}">Baixar PKG</a></p><p>SHA-256: ${release.sha256}</p><p>Instalação pelo Gerenciador de Pacotes. Use pendrive FAT32 como método de recuperação; o download no navegador do PS3 aguarda teste físico.</p><p><a href="/#tutorial">Tutorial</a></p></html>`);
+  }
   await writeFile(new URL('sitemap.xml', output),
     `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${origin}/</loc></url></urlset>\n`);
   const preview = env.CONTEXT && env.CONTEXT !== 'production';
