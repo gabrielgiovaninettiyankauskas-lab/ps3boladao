@@ -16,6 +16,14 @@ test('site, links internos, recursos, SEO, 404 e robots', async () => {
     assert.equal(new Set(ids).size, ids.length);
     for (const [ , target ] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(ids.includes(target), target);
     for (const [ , asset ] of html.matchAll(/(?:href|src)="\/(assets\/[^"]+)"/g)) await access(new URL(asset, output));
+    const css = await readFile(new URL('assets/site.css', output), 'utf8');
+    assert.match(css, /url\("\/assets\/fundo-ps3\.webp"\)/);
+    for (const [ , asset ] of css.matchAll(/url\("\/(assets\/[^"]+)"\)/g)) {
+      await access(new URL(asset, output));
+    }
+    const photo = await readFile(new URL('assets/fundo-ps3.webp', output));
+    assert.equal(photo.toString('ascii', 0, 4), 'RIFF');
+    assert.equal(photo.toString('ascii', 8, 12), 'WEBP');
     assert.match(html, /lang="pt-BR"/);
     assert.match(html, /rel="canonical" href="https:\/\/ps3boladao\.netlify\.app\//);
     assert.match(html, /aguardam homologação/);
