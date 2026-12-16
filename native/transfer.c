@@ -1,4 +1,5 @@
 #include "transfer.h"
+#include "library.h"
 #include "pkg_layout.h"
 #include <cell/cell_fs.h>
 #include <http/https.h>
@@ -21,6 +22,11 @@ static pthread_t thread;
 static bool joinable;
 static atomic_bool stop;
 static Transfer progress;
+static char library_url[LIBRARY_URL];
+
+/* Exported by PS3DK libhttp. Older PSL1GHT-compatible headers omit it. */
+extern s32 httpResponseGetHeader(httpTransId tid, httpHeader *header, const char *name,
+                                 void *pool, u32 pool_size, u32 *required);
 
 bool storage_free(uint64_t *bytes)
 {
@@ -60,7 +66,53 @@ int remove_partial(const Game *game)
 {
     char file[160];
     path(file, sizeof file, game, true);
-    return unlink(file);
+    const int result = unlink(file);
+    snprintf(file, sizeof file, "%s/%s.resume", PACKAGES, game->id);
+    unlink(file);
+    return result;
+}
+
+static bool strong_etag(const char *tag)
+{
+    const size_t n = strlen(tag);
+    if (n < 2 || n >= 128 || tag[0] != '"' || tag[n - 1] != '"') return false;
+    for (size_t i = 1; i + 1 < n; ++i)
+        if ((unsigned char)tag[i] < 33 || (unsigned char)tag[i] > 126 || tag[i] == '"') return false;
+    return true;
+}
+
+static bool response_header(httpTransId transaction, const char *name, char value[128])
+{
+    httpHeader header;
+    char pool[512];
+    if (httpResponseGetHeader(transaction, &header, name, pool, sizeof pool, NULL) < 0 ||
+        !header.value || strlen(header.value) >= 128) return false;
+    strcpy(value, header.value);
+    return true;
+}
+
+static uint64_t resumable(const Game *game, const char *partial, const char *metadata,
+                          char etag[128], uint64_t *size)
+{
+    const uint64_t offset = package_bytes(game, true);
+    if (offset < PKG_HEADER_BYTES || offset >= PKG_SIZE_LIMIT) return 0;
+    FILE *f = fopen(metadata, "rb");
+    if (!f) return 0;
+    char saved_url[LIBRARY_URL + 1];
+    bool ok = fgets(saved_url, sizeof saved_url, f) && fgets(etag, 128, f);
+    fclose(f);
+    if (!ok) return 0;
+    saved_url[strcspn(saved_url, "\n")] = 0;
+    etag[strcspn(etag, "\n")] = 0;
+    if (strcmp(saved_url, game->url) || !strong_etag(etag)) return 0;
+    f = fopen(partial, "rb");
+    if (!f) return 0;
+    unsigned char header[PKG_HEADER_BYTES];
+    size_t count = fread(header, 1, sizeof header, f);
+    fclose(f);
+    *size = pkg_payload_length(header, count);
+    return offset < *size && (!game->expected_size || game->expected_size == *size) &&
+        pkg_matches_title(header, count, game->title_id) ? offset : 0;
 }
 
 static void publish(Transfer value)
@@ -88,9 +140,11 @@ static s32 verify_tls(s32 error, const sslCert certificates[], int count,
 static s32 allow_redirect(httpTransId id, const httpStatusLine *status,
                           const httpUri *from, const httpUri *to, void *data)
 {
-    (void)id; (void)status; (void)from; (void)data;
+    (void)id; (void)status; (void)data;
     if (!to || !to->scheme || strcmp(to->scheme, "https") || !to->hostname)
         return -1;
+    if (from && from->hostname && !strcmp(from->hostname, to->hostname) &&
+        from->port == to->port) return 0;
     return strcmp(to->hostname, "store.brewology.com") &&
            strcmp(to->hostname, "dl.ps3.world") ? -1 : 0;
 }
@@ -98,6 +152,7 @@ static s32 allow_redirect(httpTransId id, const httpStatusLine *status,
 static void *download(void *argument)
 {
     const Game *game = argument;
+    const bool library = !game;
     Transfer value = {.state = CONNECTING};
     bool net_module = false, net = false, http_module = false, http = false;
     bool ssl_module = false, ssl = false, https_module = false, https = false;
@@ -110,9 +165,15 @@ static void *download(void *argument)
     uint32_t cert_size = 0, uri_size = 0;
     int32_t status = 0;
     uint64_t available;
-    char temporary[160], destination[160], buffer[32768];
-    path(temporary, sizeof temporary, game, true);
-    path(destination, sizeof destination, game, false);
+    char temporary[160], destination[160], metadata[160], buffer[32768];
+    char etag[128] = "", response_tag[128];
+    uint64_t offset = 0, original_total = 0;
+    if (!library) {
+        path(temporary, sizeof temporary, game, true);
+        path(destination, sizeof destination, game, false);
+        snprintf(metadata, sizeof metadata, "%s/%s.resume", PACKAGES, game->id);
+        offset = resumable(game, temporary, metadata, etag, &original_total);
+    } else snprintf(temporary, sizeof temporary, "%s/library.incoming", APP_DATA);
     value.code = 1;
 
     if ((rc = sysModuleLoad(SYSMODULE_NET)) < 0) goto done;
@@ -147,21 +208,73 @@ static void *download(void *argument)
         (rc = httpClientSetConnTimeout(client, 8000000)) < 0 ||
         (rc = httpClientSetSendTimeout(client, 8000000)) < 0 ||
         (rc = httpClientSetRecvTimeout(client, 8000000)) < 0 ||
-        (rc = httpClientSetUserAgent(client, "PS3-BOLADAO/0.1.1")) < 0) goto done;
+        (rc = httpClientSetUserAgent(client, "PS3-BOLADAO/0.1.4")) < 0) goto done;
     httpUri uri;
-    if ((rc = httpUtilParseUri(&uri, game->url, NULL, 0, &uri_size)) < 0) goto done;
+    const char *url = library ? library_url : game->url;
+    if ((rc = httpUtilParseUri(&uri, url, NULL, 0, &uri_size)) < 0) goto done;
     if (!uri_size || uri_size > 4096 || !(uri_pool = malloc(uri_size))) {
         value.code = 3;
         goto done;
     }
-    if ((rc = httpUtilParseUri(&uri, game->url, uri_pool, uri_size, NULL)) < 0 ||
+    if ((rc = httpUtilParseUri(&uri, url, uri_pool, uri_size, NULL)) < 0 ||
         (rc = httpCreateTransaction(&transaction, client, HTTP_METHOD_GET, &uri)) < 0) goto done;
     have_transaction = true;
+    char range[48];
+    if (offset) {
+        snprintf(range, sizeof range, "bytes=%" PRIu64 "-", offset);
+        httpHeader range_header = {.name = "Range", .value = range};
+        httpHeader validator = {.name = "If-Range", .value = etag};
+        if ((rc = httpRequestSetHeader(transaction, &range_header)) < 0 ||
+            (rc = httpRequestSetHeader(transaction, &validator)) < 0) goto done;
+    }
     if (atomic_load(&stop)) goto done;
     if ((rc = httpSendRequest(transaction, NULL, 0, NULL)) < 0 ||
         (rc = httpResponseGetStatusCode(transaction, &status)) < 0) goto done;
-    if (status != 200) { rc = status; value.code = 2; goto done; }
+    if (status != 200 && !(offset && status == 206)) {
+        if (offset && status == 416) unlink(metadata);
+        rc = status; value.code = 2; goto done;
+    }
     if (httpResponseGetContentLength(transaction, &value.total) < 0) value.total = 0;
+    if (library) {
+        if (value.total > LIBRARY_BYTES) { value.code = 5; goto done; }
+        if (!(output = fopen(temporary, "wb"))) { value.code = 10; goto done; }
+        value.state = DOWNLOADING;
+        publish(value);
+        for (;;) {
+            uint32_t count = 0;
+            if (atomic_load(&stop) ||
+                (rc = httpRecvResponse(transaction, buffer, sizeof buffer, &count)) < 0) goto done;
+            if (!count) break;
+            if (count > sizeof buffer || value.received + count > LIBRARY_BYTES) {
+                value.code = 5;
+                goto done;
+            }
+            if (fwrite(buffer, 1, count, output) != count) { value.code = 10; goto done; }
+            value.received += count;
+        }
+        rc = fclose(output);
+        output = NULL;
+        if (rc || !value.received || (value.total && value.total != value.received)) {
+            value.code = 5;
+            goto done;
+        }
+        value.code = 0;
+        value.state = COMPLETE;
+        goto done;
+    }
+    if (status == 206) {
+        char content_range[128];
+        if (!response_header(transaction, "Content-Range", content_range) ||
+            !pkg_content_range(content_range, offset, original_total) ||
+            !response_header(transaction, "ETag", response_tag) || strcmp(response_tag, etag) ||
+            (value.total && value.total != original_total - offset)) {
+            unlink(metadata);
+            value.code = 19;
+            goto done;
+        }
+        value.total = original_total;
+        value.received = offset;
+    } else offset = 0;
     if (value.total > PKG_SIZE_LIMIT ||
         (value.total && game->expected_size && value.total != game->expected_size)) {
         value.code = 17;
@@ -169,20 +282,29 @@ static void *download(void *argument)
     }
     if (!storage_free(&available)) { value.code = 10; goto done; }
     // Estimate: keep room for the PKG and one equally large installed copy.
-    if (available < value.total * 2 + RESERVE) {
-        value.missing = value.total * 2 + RESERVE - available;
+    const uint64_t needed_space = (value.total ? value.total : game->expected_size) * 2 - offset + RESERVE;
+    if (available < needed_space) {
+        value.missing = needed_space - available;
         value.code = 4;
         goto done;
     }
     mkdir(PACKAGES, 0775);
-    if (!(output = fopen(temporary, "wb"))) { value.code = 10; goto done; }
+    if (!offset) unlink(metadata);
+    if (!(output = fopen(temporary, offset ? "ab" : "wb"))) { value.code = 10; goto done; }
+    if (!offset && response_header(transaction, "ETag", response_tag) && strong_etag(response_tag)) {
+        FILE *sidecar = fopen(metadata, "wb");
+        if (sidecar) {
+            const bool ok = fprintf(sidecar, "%s\n%s\n", game->url, response_tag) > 0;
+            if (fclose(sidecar) || !ok) unlink(metadata);
+        }
+    }
     value.state = DOWNLOADING;
     value.code = 8;
     publish(value);
     const time_t start = time(NULL);
     unsigned char header[PKG_HEADER_BYTES];
-    size_t header_size = 0;
-    uint64_t declared_size = 0;
+    size_t header_size = offset ? sizeof header : 0;
+    uint64_t declared_size = offset ? original_total : 0;
     while (!atomic_load(&stop)) {
         uint32_t count = 0;
         if ((rc = httpRecvResponse(transaction, buffer, sizeof buffer, &count)) < 0) goto done;
@@ -232,7 +354,7 @@ static void *download(void *argument)
         if (fwrite(buffer, 1, count, output) != count) { value.code = 10; goto done; }
         value.received += count;
         time_t elapsed = time(NULL) - start;
-        if (elapsed > 0) value.speed = (unsigned)(value.received / (uint64_t)elapsed);
+        if (elapsed > 0) value.speed = (unsigned)((value.received - offset) / (uint64_t)elapsed);
         publish(value);
     }
     if (atomic_load(&stop)) goto done;
@@ -243,6 +365,7 @@ static void *download(void *argument)
     rc = fclose(output);
     output = NULL;
     if (rc || rename(temporary, destination)) { value.code = 10; goto done; }
+    unlink(metadata);
     value.code = 0;
     value.state = COMPLETE;
 
@@ -283,6 +406,14 @@ bool transfer_start(const Game *game)
     }
     joinable = true;
     return true;
+}
+
+bool transfer_library(const char *url)
+{
+    const Transfer previous = transfer_snapshot();
+    if (previous.state == CONNECTING || previous.state == DOWNLOADING || !library_https(url)) return false;
+    memcpy(library_url, url, strlen(url) + 1);
+    return transfer_start(NULL);
 }
 
 void transfer_pause(void)

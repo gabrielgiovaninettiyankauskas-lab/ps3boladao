@@ -26,4 +26,9 @@ int main(void)
     header[32] = 0;
     header[24] = 255;
     assert(pkg_payload_length(header, sizeof header) == 0);
+    assert(pkg_content_range("bytes 96-255/256", 96, 256));
+    assert(!pkg_content_range("bytes 0-255/256", 96, 256));
+    assert(!pkg_content_range("bytes 96-250/256", 96, 256));
+    assert(!pkg_content_range("bytes 96-255/257", 96, 256));
+    assert(!pkg_content_range("bytes 256-255/256", 256, 256));
 }

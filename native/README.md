@@ -40,3 +40,9 @@ O build gera primeiro o ELF e depois a estrutura do pacote. O SELF para ensaio n
 - Tiny3D e libfont3d, de Hermes. Bibliotecas gráficas empacotadas pelo SDK. Licença do PSL1GHT conforme o projeto Tiny3D. https://github.com/granberro/tiny3d
 - Pillow e Aileron Regular. Geração do ícone e dos glifos rasterizados. https://pillow.readthedocs.io/ e https://www.dotcolon.net/font/aileron
 - Backrooms: Fluorescent e Dirt Rich, de daedra000, e Nebulega, de Gadega. As páginas de publicação estão no catálogo.
+
+## Fontes no console
+
+Em Bibliotecas, X importa Brewology, PS3 World ou uma das duas fontes pessoais. Quadrado abre a cópia local. Cadastre a URL HTTPS com X no botão vazio ou edite com Triângulo. A atualização usa um snapshot TSV de até 256 entradas e 256 KiB. O formato tem cabeçalho BOLADAO1 seguido de tabulação e nome da biblioteca. Cada linha seguinte tem seis campos separados por tabulações e termina em quebra de linha, na ordem ID do arquivo, título PS3 de nove caracteres, nome, URL HTTPS do PKG, tamanho em bytes (0 quando desconhecido), região (ALL, USA, EUR ou JPN). IDs de arquivo usam letras minúsculas, números e hífens. A lista deve apontar para conteúdo que você tem autorização para distribuir.
+
+Em Downloads, X tenta de novo, Triângulo interrompe o download ativo e Quadrado remove a entrada interrompida da fila. Um PKG parcial só é reutilizado se o servidor confirmar o intervalo e o ETag forte do mesmo arquivo. O PS3 Boladão verifica a estrutura do PKG e o identificador do título. O Gerenciador de Pacotes do XMB é responsável pela instalação.

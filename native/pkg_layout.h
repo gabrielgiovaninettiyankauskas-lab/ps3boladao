@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
+#include <stdio.h>
+#include <inttypes.h>
 
 #define PKG_HEADER_BYTES 96
 #define PKG_SIZE_LIMIT (16ULL * 1024 * 1024 * 1024)
@@ -31,6 +33,15 @@ static inline int pkg_matches_title(const unsigned char *header, size_t length, 
 {
     return !*title || (length >= PKG_HEADER_BYTES && header[54] == '-' &&
         !memcmp(header + 55, title, 9) && header[64] == '_');
+}
+
+static inline int pkg_content_range(const char *header, uint64_t offset, uint64_t size)
+{
+    char expected[92];
+    if (!offset || offset >= size || size > PKG_SIZE_LIMIT) return 0;
+    snprintf(expected, sizeof expected, "bytes %" PRIu64 "-%" PRIu64 "/%" PRIu64,
+             offset, size - 1, size);
+    return strcmp(header, expected) == 0;
 }
 
 #endif

@@ -1,4 +1,7 @@
 #include "transfer.h"
+#include "library.h"
+#include <cell/sysutil_oskdialog.h>
+#include <sys/memory.h>
 #include <tiny3d.h>
 #include <libfont.h>
 #include <io/pad.h>
@@ -12,16 +15,20 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 
 SYS_PROCESS_PARAM(1001, 0x10000);
 
-static Game catalog[] = {
+static const Game bundled[] = {
 #include "catalog.h"
 };
 static unsigned char bitmap[] = {
 #include "font.h"
 };
-#define GAME_COUNT (sizeof catalog / sizeof catalog[0])
+#define BUNDLED_COUNT (sizeof bundled / sizeof bundled[0])
+#define SOURCE_COUNT 5
+#define GAME_COUNT (BUNDLED_COUNT + (SOURCE_COUNT - 1) * LIBRARY_LIMIT)
+#define QUEUE_LIMIT 24
 #define LIST_LIMIT 256
 #define WHITE 0xf2f4ffff
 #define MUTED 0xaab7d4ff
@@ -37,11 +44,29 @@ static const char *tabs[] = {
     "Início", "Todos os jogos", "Pesquisar", "Favoritos", "Downloads", "Meus jogos",
     "Armazenamento", "Limpeza", "Bibliotecas", "Tutorial", "Meu PS3"
 };
-static const char *library_names[] = {"Todos os jogos", "Brewology", "PS3 World"};
+static char library_names[SOURCE_COUNT][48] = {
+    "Todos os jogos", "Brewology", "PS3 World", "Fonte pessoal 1", "Fonte pessoal 2"
+};
+static char source_urls[SOURCE_COUNT][LIBRARY_URL] = {"",
+    "https://ps3boladao.netlify.app/bibliotecas/brewology.tsv",
+    "https://ps3boladao.netlify.app/bibliotecas/ps3-world.tsv"
+};
+static Library sources[SOURCE_COUNT - 1], incoming;
+static char personal_ids[SOURCE_COUNT - 3][LIBRARY_LIMIT][48];
+static Game catalog[GAME_COUNT];
+static time_t source_updated[SOURCE_COUNT];
+static bool source_failed[SOURCE_COUNT];
+static unsigned importing, source_selection, region_filter, compatibility_filter;
+static unsigned osk_source;
+static sys_memory_container_t osk_memory;
+static uint16_t osk_result[CELL_OSKDIALOG_STRING_SIZE], osk_initial[CELL_OSKDIALOG_STRING_SIZE];
+static CellOskDialogCallbackReturnParam osk_return;
 static unsigned library_filter;
 
 static unsigned game_library(const Game *game)
 {
+    const size_t i = (size_t)(game - catalog);
+    if (i >= BUNDLED_COUNT) return 1 + (i - BUNDLED_COUNT) / LIBRARY_LIMIT;
     if (strstr(game->source, "https://store.brewology.com/") == game->source) return 1;
     if (strstr(game->source, "https://ps3.world/") == game->source) return 2;
     return 0;
@@ -49,8 +74,10 @@ static unsigned game_library(const Game *game)
 typedef struct { char id[10], title[96], version[12]; } Installed;
 static Installed installed[LIST_LIMIT];
 static unsigned installed_count, selection, tab, previous_tab;
+static unsigned download_return_page, download_return_selection, download_return_library;
+static bool download_return;
 static int selected_game = -1, active_game = -1, cleanup = -1;
-static unsigned pending[GAME_COUNT], pending_count;
+static unsigned pending[QUEUE_LIMIT], pending_count;
 static bool favorites[GAME_COUNT], installed_readable, quit, loaded_storage, exit_confirm;
 static bool opening = true;
 static char search[13], notice[128];
@@ -61,6 +88,60 @@ static unsigned char *cover_memory;
 static const Game *cover_game[3];
 static bool cover_valid[3];
 static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ";
+
+static void source_path(char *path, size_t capacity, unsigned source, const char *extension)
+{
+    snprintf(path, capacity, "%s/library-%u.%s", APP_DATA, source, extension);
+}
+
+static void mount_source(unsigned source, const Library *library)
+{
+    memset(cover_valid, 0, sizeof cover_valid);
+    if (library != &sources[source - 1]) sources[source - 1] = *library;
+    Library *mounted = &sources[source - 1];
+    snprintf(library_names[source], sizeof library_names[source], "%s", mounted->name);
+    for (unsigned i = 0; i < LIBRARY_LIMIT; ++i) {
+        Game *game = &catalog[BUNDLED_COUNT + (source - 1) * LIBRARY_LIMIT + i];
+        *game = (Game){0};
+        if (i >= mounted->count) continue;
+        const LibraryItem *item = &mounted->items[i];
+        *game = (Game){.id = item->id, .title_id = item->title, .name = item->name,
+            .author = library_names[source], .category = "Biblioteca", .description = "",
+            .version = "", .url = item->url, .source = "", .notice = "",
+            .expected_size = item->size, .region = item->region};
+        if (source >= 3) {
+            char *id = personal_ids[source - 3][i];
+            snprintf(id, 48, "s%u-%s", source, item->id);
+            game->id = id;
+        }
+    }
+}
+
+static void load_sources(void)
+{
+    memcpy(catalog, bundled, sizeof bundled);
+    for (unsigned source = 1; source < SOURCE_COUNT; ++source) {
+        char path[128];
+        if (source >= 3) {
+            source_path(path, sizeof path, source, "url");
+            FILE *file = fopen(path, "rb");
+            if (file) {
+                if (fgets(source_urls[source], LIBRARY_URL, file)) {
+                    char *end = strchr(source_urls[source], '\n');
+                    if (end) *end = 0;
+                    if (!end || !library_https(source_urls[source])) *source_urls[source] = 0;
+                }
+                fclose(file);
+            }
+        }
+        source_path(path, sizeof path, source, "tsv");
+        struct stat info;
+        if (!stat(path, &info) && library_read(path, &incoming)) {
+            mount_source(source, &incoming);
+            source_updated[source] = info.st_mtim.tv_sec;
+        }
+    }
+}
 
 static void panel(float x, float y, float w, float h, uint32_t top, uint32_t bottom)
 {
@@ -220,9 +301,9 @@ static void favorites_io(bool write)
         if (write) snprintf(notice, sizeof notice, "BOL-010  Falha ao salvar favoritos.");
         return;
     }
-    uint8_t bytes[GAME_COUNT] = {0};
+    uint8_t bytes[BUNDLED_COUNT] = {0};
     if (write) {
-        for (unsigned i = 0; i < GAME_COUNT; ++i) bytes[i] = favorites[i];
+        for (unsigned i = 0; i < BUNDLED_COUNT; ++i) bytes[i] = favorites[i];
         const bool wrote = fwrite(bytes, 1, sizeof bytes, stream) == sizeof bytes;
         const int closed = fclose(stream);
         if (!wrote || closed || rename(temporary, file))
@@ -238,12 +319,21 @@ static unsigned game_list(unsigned *indices)
 {
     unsigned count = 0;
     for (unsigned i = 0; i < GAME_COUNT; ++i) {
-        if (tab == LIBRARY && library_filter && game_library(&catalog[i]) != library_filter)
-            continue;
+        const Game *game = &catalog[i];
+        if (!game->id) continue;
+        const unsigned source = game_library(game);
+        if ((tab == LIBRARY || tab == SEARCH) && library_filter) {
+            if (source != library_filter || (i < BUNDLED_COUNT && sources[source - 1].count)) continue;
+        } else if (i >= BUNDLED_COUNT && source < 3) continue;
         if (tab == FAVORITES && !favorites[i]) continue;
-        if (tab == SEARCH && *search) {
+        if ((tab == LIBRARY || tab == SEARCH) && region_filter &&
+            strcmp(game->region ? game->region : "ALL",
+                   (const char *[]){"", "ALL", "USA", "EUR", "JPN"}[region_filter])) continue;
+        if ((tab == LIBRARY || tab == SEARCH) && compatibility_filter &&
+            (compatibility_filter == 1 ? !game_installed(game) : game_installed(game))) continue;
+        if ((tab == SEARCH || (tab == LIBRARY && library_filter)) && *search) {
             size_t length = strlen(search);
-            const char *match = catalog[i].name;
+            const char *match = game->name;
             while (*match && strncasecmp(match, search, length)) ++match;
             if (!*match) continue;
         }
@@ -273,10 +363,40 @@ static void nav(void)
         snprintf(storage, sizeof storage, "%s livres no PS3", size);
     } else snprintf(storage, sizeof storage, "Armazenamento indisponível");
     label(404, 67, 16, loaded_storage && free_bytes < 1073741824 ? WARNING : CYAN, storage);
-    label(744, 69, 13, LAVENDER, "0.1.3");
+    label(744, 69, 13, LAVENDER, "0.2.0");
 }
 
 static bool busy(Transfer state);
+
+static void queue_save(bool completed)
+{
+    FILE *file = fopen(APP_DATA "/queue.tmp", "wb");
+    if (!file) return;
+    bool ok = true;
+    if (active_game >= 0 && !completed)
+        ok = fprintf(file, "%u %s\n", game_library(&catalog[active_game]), catalog[active_game].id) > 0;
+    for (unsigned i = 0; ok && i < pending_count; ++i)
+        ok = fprintf(file, "%u %s\n", game_library(&catalog[pending[i]]), catalog[pending[i]].id) > 0;
+    if (!fclose(file) && ok) rename(APP_DATA "/queue.tmp", APP_DATA "/queue.txt");
+}
+
+static void queue_load(void)
+{
+    FILE *file = fopen(APP_DATA "/queue.txt", "rb");
+    if (!file) return;
+    char row[80], id[48];
+    unsigned source;
+    while (pending_count < QUEUE_LIMIT && fgets(row, sizeof row, file)) {
+        if (sscanf(row, "%u %47s", &source, id) != 2) continue;
+        for (unsigned i = 0; i < GAME_COUNT; ++i)
+            if (catalog[i].id && game_library(&catalog[i]) == source &&
+                !strcmp(catalog[i].id, id)) {
+                pending[pending_count++] = i;
+                break;
+            }
+    }
+    fclose(file);
+}
 
 static void card(const Game *game, unsigned index, int x, bool focus)
 {
@@ -287,8 +407,10 @@ static void card(const Game *game, unsigned index, int x, bool focus)
         label(x + 23, 214, 22, WHITE, game->category);
         label(x + 22, 251, 13, WHITE, game->author);
     }
-    label(x + 12, 289, 17, WHITE, game->name);
-    label(x + 12, 320, 14, MUTED, favorites[index] ? "Favorito" :
+    char name[29];
+    snprintf(name, sizeof name, "%.28s", game->name);
+    label(x + 12, 289, 15, WHITE, name);
+    label(x + 12, 336, 14, MUTED, favorites[index] ? "Favorito" :
           !strcmp(game->category, "Port") ? "Exige arquivos próprios" : "Jogo independente");
     label(x + 12, 354, 15, focus ? CYAN : LAVENDER, focus ? "X  Ver jogo" : game->version);
 }
@@ -300,18 +422,25 @@ static void details(void)
     cover(game, 0, 48, 147, 208, 114.4f);
     label(54, 280, 22, WHITE, game->category);
     label(54, 315, 17, WHITE, game->author);
-    label(282, 132, 25, WHITE, game->name);
+    char title[39];
+    snprintf(title, sizeof title, "%.38s", game->name);
+    label(282, 132, 22, WHITE, title);
     wrap(282, 179, 17, 48, game->description);
     char line[100], size[32];
     snprintf(line, sizeof line, "Versão %s  |  PS3 desbloqueado", game->version);
     label(282, 253, 16, LAVENDER, line);
     if (*game->notice) wrap(282, 279, 15, 52, game->notice);
-    else label(282, 279, 16, MUTED, "Tamanho consultado antes de gravar o PKG.");
+    else label(282, 279, 16, MUTED, "Sem teste em console.");
     const uint64_t bytes = package_bytes(game, false);
+    if (game->expected_size) format_size(size, sizeof size, game->expected_size);
+    else snprintf(size, sizeof size, "a consultar");
+    snprintf(line, sizeof line, "PKG: %s | Região: %s | /dev_hdd0/packages",
+             size, game->region ? game->region : "ALL");
+    label(282, 306, 14, MUTED, line);
     if (game_installed(game)) label(282, 337, 18, CYAN, "Instalado | X: Voltar ao menu do PS3");
     else if (bytes) {
         format_size(size, sizeof size, bytes);
-        snprintf(line, sizeof line, "PKG salvo (%s) | X: Voltar ao XMB", size);
+        snprintf(line, sizeof line, "Cabeçalho PKG conferido (%s) | X: XMB", size);
         label(282, 337, 18, CYAN, line);
     } else if (busy(transfer_snapshot())) {
         bool queued = active_game == selected_game;
@@ -319,8 +448,10 @@ static void details(void)
             queued = queued || pending[i] == (unsigned)selected_game;
         label(282, 337, 18, CYAN, queued ? "X  Acompanhar download" : "X  Adicionar à fila");
     } else label(282, 337, 18, CYAN, "X  Baixar jogo");
-    label(282, 369, 16, LAVENDER, favorites[selected_game] ?
-          "Triângulo  Remover dos favoritos" : "Triângulo  Adicionar aos favoritos");
+    label(282, 369, 16, LAVENDER, "Instalação: Gerenciador de Pacotes do XMB");
+    if ((unsigned)selected_game < BUNDLED_COUNT)
+        label(282, 391, 14, LAVENDER, favorites[selected_game] ?
+              "Triângulo  Remover dos favoritos" : "Triângulo  Adicionar aos favoritos");
 }
 
 static bool busy(Transfer state)
@@ -339,6 +470,7 @@ static const char *problem(int code)
     case 12: return "A validação do certificado falhou.";
     case 17: return "O servidor não retornou um PKG válido.";
     case 18: return "Feche o aplicativo e tente novamente.";
+    case 19: return "O servidor mudou o arquivo. A próxima tentativa começa do início.";
     default: return "Confira a biblioteca e tente novamente.";
     }
 }
@@ -347,7 +479,11 @@ static void downloads(Transfer state)
 {
     char line[130], received[28], total[28], speed[28];
     if (active_game < 0) {
-        label(42, 141, 20, MUTED, "Escolha um título na biblioteca.");
+        if (pending_count) {
+            snprintf(line, sizeof line, "Fila salva: %u | %.60s", pending_count, catalog[pending[0]].name);
+            label(42, 141, 20, CYAN, line);
+            label(42, 182, 17, MUTED, "X  Continuar fila   Quadrado  Remover primeiro");
+        } else label(42, 141, 20, MUTED, "Escolha um título na biblioteca.");
         return;
     }
     panel(40, 128, 768, 273, PANEL, 0x101630ff);
@@ -388,16 +524,20 @@ static void downloads(Transfer state)
             snprintf(line, sizeof line, "Libere pelo menos %s (estimativa).", received);
             label(60, 265, 17, WHITE, line);
         }
-        label(60, 326, 16, CYAN, "X  Tentar do início    Triângulo  Abrir limpeza");
+        label(60, 326, 16, CYAN, "X  Tentar novamente    Triângulo  Abrir limpeza");
+        label(60, 354, 15, MUTED, "Quadrado  Remover da fila");
     }
     if (state.state == PAUSED) {
         label(60, 201, 20, WARNING, "Download interrompido");
-        label(60, 244, 17, MUTED, "A próxima tentativa começa do início.");
-        label(60, 326, 16, CYAN, "X  Tentar do início    Triângulo  Abrir limpeza");
+        label(60, 244, 17, MUTED, "A retomada depende do servidor.");
+        label(60, 326, 16, CYAN, "X  Tentar novamente    Triângulo  Abrir limpeza");
+        label(60, 354, 15, MUTED, "Quadrado  Remover da fila");
     }
     if (state.state == COMPLETE) {
         label(60, 201, 20, CYAN, "PKG salvo no armazenamento interno");
         wrap(60, 241, 16, 64, "Volte ao XMB. Em Jogo, abra o Gerenciador de Pacotes e procure o arquivo no armazenamento interno.");
+        snprintf(line, sizeof line, "/dev_hdd0/packages/%s.pkg", catalog[active_game].id);
+        label(60, 304, 15, CYAN, line);
     }
     if (pending_count) {
         snprintf(line, sizeof line, "Fila: %u | Próximo: %s",
@@ -412,18 +552,27 @@ static void content(Transfer state)
     if (tab <= FAVORITES) {
         unsigned indices[GAME_COUNT];
         const unsigned count = game_list(indices);
-        if (tab == SEARCH) {
+        if (tab == SEARCH || (tab == LIBRARY && library_filter)) {
             char line[78];
-            snprintf(line, sizeof line, "Busca: [%s]   Letra: %c", search, alphabet[letter]);
+            snprintf(line, sizeof line, "%.27s | %u | [%s] + %c | %u/%u",
+                     library_names[library_filter], count, search, alphabet[letter],
+                     count ? selection / 3 + 1 : 0, (count + 2) / 3);
             label(42, 116, 18, CYAN, line);
             label(42, 141, 14, MUTED, "Cima/Baixo: letra   Quadrado: inserir   Triângulo: apagar");
         } else if (tab == LIBRARY) {
             char title[92];
-            snprintf(title, sizeof title, "%s | %u conteúdos | Página %u/%u",
+            snprintf(title, sizeof title, "%.29s | %u conteúdos | Página %u/%u",
                      library_names[library_filter], count, count ? selection / 3 + 1 : 0, (count + 2) / 3);
             label(42, 121, 18, WHITE, title);
         } else label(42, 121, 18, WHITE, tab == FAVORITES ? "Seus favoritos" : "Jogos independentes");
         if (!count) label(42, 182, 19, MUTED, "Nenhum jogo encontrado.");
+        if (tab == LIBRARY || tab == SEARCH) {
+            char filters[96];
+            snprintf(filters, sizeof filters, "Select  Região: %s     R2  Instalação: %s",
+                     (const char *[]){"Todas", "Global", "USA", "EUR", "JPN"}[region_filter],
+                     (const char *[]){"Todos", "Detectada", "Não detectada"}[compatibility_filter]);
+            label(42, 405, 14, LAVENDER, filters);
+        }
         const unsigned first = selection / 3 * 3;
         for (unsigned i = first; i < first + 3 && i < count; ++i)
             card(&catalog[indices[i]], indices[i], 42 + 259 * (int)(i - first), i == selection);
@@ -454,13 +603,15 @@ static void content(Transfer state)
     }
     if (tab == CLEANUP) {
         label(42, 117, 17, MUTED, "Remova arquivos parciais gerados pelo PS3 BOLADÃO.");
-        for (unsigned i = 0; i < GAME_COUNT && i < 5; ++i) {
-            const unsigned index = selection / 5 * 5 + i;
-            if (index >= GAME_COUNT) break;
+        unsigned indices[GAME_COUNT], count = 0;
+        for (unsigned j = 0; j < GAME_COUNT; ++j)
+            if (catalog[j].id) indices[count++] = j;
+        for (unsigned i = 0; i < 5 && selection / 5 * 5 + i < count; ++i) {
+            const unsigned index = indices[selection / 5 * 5 + i];
             int y = 151 + 43 * (int)i;
             char size[32];
             format_size(size, sizeof size, package_bytes(&catalog[index], true));
-            panel(42, y, 765, 38, index == selection ? 0x30466aff : PANEL, PANEL);
+            panel(42, y, 765, 38, selection / 5 * 5 + i == selection ? 0x30466aff : PANEL, PANEL);
             label(52, y + 7, 16, WHITE, catalog[index].name);
             label(653, y + 7, 16, CYAN, size);
         }
@@ -468,18 +619,30 @@ static void content(Transfer state)
         return;
     }
     if (tab == SOURCES) {
-        label(42, 122, 18, WHITE, "Catálogo incluído no aplicativo");
-        for (unsigned i = 0; i < sizeof library_names / sizeof library_names[0]; ++i) {
+        label(42, 120, 18, WHITE, "Escolha uma biblioteca");
+        for (unsigned i = 0; i < SOURCE_COUNT; ++i) {
             unsigned count = 0;
-            for (unsigned j = 0; j < GAME_COUNT; ++j)
+            for (unsigned j = 0; j < BUNDLED_COUNT; ++j)
                 if (!i || game_library(&catalog[j]) == i) ++count;
-            char row[80];
-            snprintf(row, sizeof row, "%s  |  %u conteúdos", library_names[i], count);
-            int y = 157 + 52 * (int)i;
-            panel(42, y, 765, 44, i == selection ? 0x30466aff : PANEL, PANEL);
-            label(54, y + 8, 18, i == selection ? CYAN : WHITE, row);
+            if (!i)
+                for (unsigned j = 2; j < SOURCE_COUNT - 1; ++j) count += sources[j].count;
+            if (i && sources[i - 1].count) count = sources[i - 1].count;
+            char row[88], stamp[32] = "";
+            if (source_updated[i]) {
+                struct tm *date = gmtime(&source_updated[i]);
+                if (date) strftime(stamp, sizeof stamp, "%d/%m/%Y UTC", date);
+            }
+            const char *status = i && importing == i ? "Importando..." :
+                source_failed[i] ? "Falhou | cópia local preservada" :
+                *stamp ? stamp : i >= 3 && !*source_urls[i] ? "X  Cadastrar URL" : "Local";
+            snprintf(row, sizeof row, "%.29s   |   %u títulos   |   %.30s", library_names[i], count, status);
+            int y = 151 + 46 * (int)i;
+            panel(42, y, 765, 40, i == selection ? CYAN : PANEL, PANEL);
+            panel(48, y + 6, 33, 28, palette[i % 3], PANEL);
+            label(56, y + 10, 14, WHITE, i < 3 ? "PS" : "+");
+            label(94, y + 8, 16, i == selection ? CYAN : WHITE, row);
         }
-        label(42, 330, 16, CYAN, "X  Abrir biblioteca");
+        label(42, 389, 15, CYAN, "X  Importar    Quadrado  Abrir local    Triângulo  Editar URL pessoal");
         return;
     }
     if (tab == HELP) {
@@ -511,8 +674,11 @@ static void change_page(unsigned page)
 {
     previous_tab = tab;
     tab = page;
-    selection = 0;
-    if (page == LIBRARY) library_filter = 0;
+    selection = page == SOURCES ? source_selection : 0;
+    if (page == LIBRARY || page == SEARCH) {
+        library_filter = region_filter = compatibility_filter = 0;
+        *search = 0;
+    }
     selected_game = -1;
     *notice = 0;
     if (page == INSTALLED) refresh_installed();
@@ -527,8 +693,103 @@ static unsigned dequeue(unsigned position)
     return index;
 }
 
+static void next_download(void)
+{
+    while (pending_count) {
+        const unsigned index = dequeue(0);
+        if (game_installed(&catalog[index]) || package_bytes(&catalog[index], false)) continue;
+        active_game = (int)index;
+        queue_save(false);
+        transfer_start(&catalog[index]);
+        return;
+    }
+    queue_save(true);
+}
+
+static void open_library(unsigned source)
+{
+    change_page(LIBRARY);
+    library_filter = source;
+}
+
+static bool can_import(void)
+{
+    const Transfer state = transfer_snapshot();
+    if (!importing && !pending_count &&
+        (active_game < 0 || state.state == COMPLETE) && !busy(state)) return true;
+    snprintf(notice, sizeof notice, "Conclua ou remova a fila antes de atualizar.");
+    return false;
+}
+
+static void import_source(unsigned source, const char *url)
+{
+    if (!can_import()) return;
+    if (!transfer_library(url)) {
+        snprintf(notice, sizeof notice, "Não foi possível iniciar a importação.");
+        return;
+    }
+    active_game = -1;
+    importing = source;
+    source_failed[source] = false;
+}
+
+static void finish_import(Transfer state)
+{
+    const unsigned source = importing;
+    if (!source || busy(state)) return;
+    importing = 0;
+    char path[128];
+    source_path(path, sizeof path, source, "tsv");
+    const char *temp = APP_DATA "/library.incoming";
+    if (state.state == COMPLETE && library_read(temp, &incoming) && !rename(temp, path)) {
+        mount_source(source, &incoming);
+        source_updated[source] = time(NULL);
+        if (tab == SOURCES && selection == source) open_library(source);
+    } else {
+        source_failed[source] = true;
+        remove(temp);
+        snprintf(notice, sizeof notice, "Falha na importação. Abra a cópia local com Quadrado.");
+    }
+}
+
+static bool save_url(unsigned source, const char *url)
+{
+    char path[128], temp[128];
+    source_path(path, sizeof path, source, "url");
+    source_path(temp, sizeof temp, source, "tmp");
+    FILE *file = fopen(temp, "wb");
+    if (!file) return false;
+    const bool ok = fprintf(file, "%s\n", url) > 0;
+    return !fclose(file) && ok && !rename(temp, path);
+}
+
+static void edit_source(unsigned source)
+{
+    if (!can_import()) return;
+    static uint16_t prompt[] = {'U','R','L',' ','d','a',' ','b','i','b','l','i','o','t','e','c','a',0};
+    memset(osk_initial, 0, sizeof osk_initial);
+    const unsigned limit = sizeof osk_initial / sizeof osk_initial[0] - 1;
+    for (unsigned i = 0; i < limit && source_urls[source][i]; ++i)
+        osk_initial[i] = (unsigned char)source_urls[source][i];
+    if (sysMemContainerCreate(&osk_memory, 2 * 1024 * 1024)) {
+        snprintf(notice, sizeof notice, "Memória indisponível para abrir o teclado.");
+        return;
+    }
+    CellOskDialogParam param = {.allowOskPanelFlg = CELL_OSKDIALOG_PANELMODE_URL,
+        .firstViewPanel = CELL_OSKDIALOG_PANELMODE_URL, .prohibitFlgs = CELL_OSKDIALOG_NO_RETURN};
+    CellOskDialogInputFieldInfo input = {.message = prompt, .init_text = osk_initial, .limit_length = limit};
+    memset(osk_result, 0, sizeof osk_result);
+    if (cellOskDialogLoadAsync(osk_memory, &param, &input)) {
+        sysMemContainerDestroy(osk_memory);
+        snprintf(notice, sizeof notice, "Não foi possível abrir o teclado.");
+        return;
+    }
+    osk_source = source;
+}
+
 static void on_input(unsigned primary, unsigned buttons)
 {
+    if (osk_source) return;
     if (opening) {
         if (primary || buttons) opening = false;
         return;
@@ -555,6 +816,12 @@ static void on_input(unsigned primary, unsigned buttons)
     if (buttons & PAD_CTRL_R1) { change_page((tab + 1) % PAGE_COUNT); return; }
     if (buttons & PAD_CTRL_CIRCLE) {
         if (selected_game >= 0) selected_game = -1;
+        else if (tab == DOWNLOADS && download_return) {
+            tab = download_return_page;
+            selection = download_return_selection;
+            library_filter = download_return_library;
+            download_return = false;
+        }
         else if (tab != HOME) change_page(previous_tab == tab ? HOME : previous_tab);
         else exit_confirm = true;
         return;
@@ -566,40 +833,57 @@ static void on_input(unsigned primary, unsigned buttons)
             else exit_confirm = true;
             return;
         }
-        if (buttons & PAD_CTRL_TRIANGLE) {
+        if ((buttons & PAD_CTRL_TRIANGLE) && (unsigned)selected_game < BUNDLED_COUNT) {
             favorites[selected_game] = !favorites[selected_game];
             favorites_io(true);
         }
         if ((buttons & PAD_CTRL_CROSS) && !game_installed(game) && !package_bytes(game, false)) {
+            if (importing) {
+                snprintf(notice, sizeof notice, "Aguarde a importação da biblioteca.");
+                return;
+            }
             if (!busy(state)) {
+                const int previous = active_game;
+                if (previous >= 0 && previous != selected_game && state.state != COMPLETE) {
+                    if (pending_count == QUEUE_LIMIT) return;
+                    pending[pending_count++] = (unsigned)previous;
+                }
                 active_game = selected_game;
                 for (unsigned i = 0; i < pending_count; ++i) {
                     if (pending[i] == (unsigned)selected_game) { dequeue(i); break; }
                 }
+                queue_save(false);
                 transfer_start(game);
             } else if (active_game != selected_game) {
                 bool queued = false;
                 for (unsigned i = 0; i < pending_count; ++i)
                     queued = queued || pending[i] == (unsigned)selected_game;
-                if (!queued && pending_count < GAME_COUNT)
+                if (!queued && pending_count < QUEUE_LIMIT)
                     pending[pending_count++] = (unsigned)selected_game;
+                queue_save(false);
             }
+            download_return_page = tab;
+            download_return_selection = selection;
+            download_return_library = library_filter;
+            download_return = true;
             change_page(DOWNLOADS);
         }
         return;
     }
     if (tab == SOURCES) {
         if ((primary & PAD_CTRL_UP) && selection) --selection;
-        if ((primary & PAD_CTRL_DOWN) && selection + 1 < sizeof library_names / sizeof library_names[0])
+        if ((primary & PAD_CTRL_DOWN) && selection + 1 < SOURCE_COUNT)
             ++selection;
+        source_selection = selection;
         if (buttons & PAD_CTRL_CROSS) {
-            unsigned chosen = selection;
-            change_page(LIBRARY);
-            library_filter = chosen;
-        }
+            if (!selection) open_library(0);
+            else if (!*source_urls[selection]) edit_source(selection);
+            else import_source(selection, source_urls[selection]);
+        } else if (buttons & PAD_CTRL_SQUARE) open_library(selection);
+        else if ((buttons & PAD_CTRL_TRIANGLE) && selection >= 3) edit_source(selection);
     } else if (tab <= FAVORITES) {
         unsigned indices[GAME_COUNT];
-        if (tab == SEARCH) {
+        if (tab == SEARCH || (tab == LIBRARY && library_filter)) {
             size_t length = strlen(search);
             if (primary & PAD_CTRL_UP) letter = (letter + sizeof alphabet - 2) % (sizeof alphabet - 1);
             if (primary & PAD_CTRL_DOWN) letter = (letter + 1) % (sizeof alphabet - 1);
@@ -608,26 +892,43 @@ static void on_input(unsigned primary, unsigned buttons)
             }
             if ((buttons & PAD_CTRL_TRIANGLE) && length) { search[length - 1] = 0; selection = 0; }
         }
+        if (tab == SEARCH || tab == LIBRARY) {
+            if (primary & PAD_CTRL_SELECT) { region_filter = (region_filter + 1) % 5; selection = 0; }
+            if (buttons & PAD_CTRL_R2) { compatibility_filter = (compatibility_filter + 1) % 3; selection = 0; }
+        }
         unsigned count = game_list(indices);
         if ((primary & PAD_CTRL_LEFT) && selection) --selection;
         if ((primary & PAD_CTRL_RIGHT) && selection + 1 < count) ++selection;
         if ((buttons & PAD_CTRL_CROSS) && selection < count) selected_game = (int)indices[selection];
-    } else if (tab == DOWNLOADS && active_game >= 0) {
+    } else if (tab == DOWNLOADS && !importing) {
+        if ((buttons & PAD_CTRL_SQUARE) && !busy(state)) {
+            if (active_game >= 0 && state.state != COMPLETE) active_game = -1;
+            else if (pending_count) dequeue(0);
+            queue_save(state.state == COMPLETE);
+        }
         if (buttons & PAD_CTRL_TRIANGLE) {
             if (busy(state)) transfer_pause();
             else change_page(CLEANUP);
-        } else if ((buttons & PAD_CTRL_CROSS) && (state.state == FAILED || state.state == PAUSED))
-            transfer_start(&catalog[active_game]);
+        } else if (buttons & PAD_CTRL_CROSS) {
+            if (active_game < 0) next_download();
+            else if (state.state == FAILED || state.state == PAUSED) transfer_start(&catalog[active_game]);
+            else if (state.state == COMPLETE) exit_confirm = true;
+        }
     } else if (tab == STORAGE && buttons & PAD_CTRL_CROSS) change_page(CLEANUP);
     else if (tab == INSTALLED || tab == CLEANUP) {
         if (tab == INSTALLED && (buttons & PAD_CTRL_SQUARE)) refresh_installed();
-        const unsigned count = tab == CLEANUP ? GAME_COUNT : installed_count;
+        unsigned indices[GAME_COUNT], count = installed_count;
+        if (tab == CLEANUP) {
+            count = 0;
+            for (unsigned i = 0; i < GAME_COUNT; ++i)
+                if (catalog[i].id) indices[count++] = i;
+        }
         if (selection >= count) selection = 0;
         if ((primary & PAD_CTRL_UP) && selection) --selection;
         if ((primary & PAD_CTRL_DOWN) && selection + 1 < count) ++selection;
-        if (tab == CLEANUP && (buttons & PAD_CTRL_CROSS) && !busy(state) &&
-            package_bytes(&catalog[selection], true))
-            cleanup = (int)selection;
+        if (tab == CLEANUP && selection < count && (buttons & PAD_CTRL_CROSS) && !busy(state) &&
+            package_bytes(&catalog[indices[selection]], true))
+            cleanup = (int)indices[selection];
     }
 }
 
@@ -635,6 +936,33 @@ static void system_callback(uint64_t status, uint64_t param, void *context)
 {
     (void)param; (void)context;
     if (status == CELL_SYSUTIL_REQUEST_EXITGAME) quit = true;
+    if (!osk_source) return;
+    if (status == CELL_SYSUTIL_OSKDIALOG_FINISHED) {
+        memset(&osk_return, 0, sizeof osk_return);
+        osk_return.numCharsResultString = sizeof osk_result / sizeof osk_result[0] - 1;
+        osk_return.pResultString = osk_result;
+        if (cellOskDialogUnloadAsync(&osk_return))
+            snprintf(notice, sizeof notice, "Falha ao fechar o teclado.");
+    } else if (status == CELL_SYSUTIL_OSKDIALOG_UNLOADED) {
+        const unsigned source = osk_source;
+        osk_source = 0;
+        sysMemContainerDestroy(osk_memory);
+        if (osk_return.result != CELL_OSKDIALOG_INPUT_FIELD_RESULT_OK) return;
+        char url[LIBRARY_URL] = "";
+        size_t n = 0;
+        while (n + 1 < sizeof url && n < sizeof osk_result / sizeof osk_result[0] && osk_result[n]) {
+            if (osk_result[n] > 127) break;
+            url[n] = (char)osk_result[n];
+            ++n;
+        }
+        if (n == sizeof osk_result / sizeof osk_result[0] || osk_result[n] ||
+            !library_https(url) || !save_url(source, url)) {
+            snprintf(notice, sizeof notice, "Informe uma URL HTTPS válida de biblioteca.");
+            return;
+        }
+        memcpy(source_urls[source], url, n + 1);
+        import_source(source, url);
+    }
 }
 
 int main(void)
@@ -653,7 +981,9 @@ int main(void)
     if (ioPadInit(7) != 0) return 3;
     if (cellSysutilRegisterCallback(0, system_callback, NULL) != 0) { ioPadEnd(); return 4; }
     refresh_installed();
+    load_sources();
     favorites_io(false);
+    queue_load();
     FILE *welcome = fopen(APP_DATA "/welcome", "rb");
     const bool first_run = welcome == NULL;
     if (welcome) fclose(welcome);
@@ -679,14 +1009,11 @@ int main(void)
             last_primary = primary; last_buttons = buttons;
         }
         Transfer state = transfer_snapshot();
-        while (state.state == COMPLETE && pending_count) {
-            unsigned index = dequeue(0);
-            if (!game_installed(&catalog[index]) && !package_bytes(&catalog[index], false)) {
-                active_game = (int)index;
-                transfer_start(&catalog[index]);
-                state = transfer_snapshot();
-                break;
-            }
+        if (importing) finish_import(state);
+        else if (active_game >= 0 && state.state == COMPLETE) {
+            static int saved_completed = -1;
+            if (pending_count) { next_download(); state = transfer_snapshot(); }
+            else if (saved_completed != active_game) { queue_save(true); saved_completed = active_game; }
         }
         tiny3d_Clear(0xff0b1023, TINY3D_CLEAR_ALL);
         tiny3d_Project2D();
@@ -714,6 +1041,7 @@ int main(void)
         ++frame;
     }
     transfer_shutdown();
+    queue_save(transfer_snapshot().state == COMPLETE);
     if (first_run) {
         welcome = fopen(APP_DATA "/welcome", "wb");
         if (welcome) fclose(welcome);

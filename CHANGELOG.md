@@ -1,5 +1,12 @@
 # Histórico
 
+## 0.2.0-preview
+
+- Brewology e PS3 World podem atualizar o catálogo com X. Há dois espaços para fontes pessoais HTTPS e uma cópia local para falhas de rede.
+- Busca na biblioteca selecionada, filtro por região e indicação de instalação detectada.
+- Fila salva no disco. A retomada reutiliza parciais quando o servidor fornece um ETag forte e confirma o intervalo solicitado.
+- O instalador, a navegação, a atualização e os downloads aguardam homologação em PS3 físico.
+
 ## 0.1.3-preview
 
 - Importação automatizada de PKGs selecionados de PS3 World, com leitura integral, validação estrutural, identificador e SHA-256.
