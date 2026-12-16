@@ -17,6 +17,11 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: python3 native/validar_catalogo.py native/catalogo-inicial.json
+      - name: Testar o leitor PKGi em quatro escalas
+        run: |
+          mkdir -p "$RUNNER_TEMP/pkgi-test"
+          cc -std=c17 -Wall -Wextra -Werror native/test_pkgi.c native/pkgi.c native/library.c -o "$RUNNER_TEMP/pkgi-reader"
+          "$RUNNER_TEMP/pkgi-reader" "$RUNNER_TEMP/pkgi-test"
       - name: Testar a leitura do cabeçalho PKG
         run: cc -std=c17 -Wall -Wextra -Werror native/test_pkg_layout.c -o "$RUNNER_TEMP/pkg-test" && "$RUNNER_TEMP/pkg-test"
       - name: Testar bibliotecas usadas pelo console
@@ -25,7 +30,7 @@ jobs:
           "$RUNNER_TEMP/library-test" "$RUNNER_TEMP/pessoal.tsv" dist/bibliotecas/brewology.tsv dist/bibliotecas/ps3-world.tsv dist/bibliotecas/brewology.json dist/bibliotecas/ps3-world.json
       - name: Detectar arquivos locais acidentais
         run: |
-          if git ls-files | grep -Ev '^site/assets/downloads/PS3_BOLADAO_(preview|0_1_2_preview|0_2_0_preview|0_3_0_preview|0_4_0_preview|0_4_1_preview)\.pkg$' | grep -Ei '(^|/)(\.env($|\.)|node_modules/|\.netlify/)|\.(pem|p12|key|pup|pkg|self)$'; then
+          if git ls-files | grep -Ev '^site/assets/downloads/PS3_BOLADAO_(preview|0_1_2_preview|0_2_0_preview|0_3_0_preview|0_4_0_preview|0_4_1_preview|0_4_2_preview)\.pkg$' | grep -Ei '(^|/)(\.env($|\.)|node_modules/|\.netlify/)|\.(pem|p12|key|pup|pkg|self)$'; then
             exit 1
           fi
   native:

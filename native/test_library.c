@@ -52,5 +52,26 @@ int main(int argc, char **argv)
         fprintf(file, "jogo%u\tTEST%05u\tJogo\thttps://example.org/jogo.pkg\t128\tALL\n", i, i);
     assert(fclose(file) == 0);
     assert(library_read(argv[1], &result) && result.count == LIBRARY_LIMIT);
+    /* Escalas sinteticas: acima de LIBRARY_LIMIT (512) a leitura mantem
+       os primeiros 512 em vez de descartar a fonte inteira. */
+    const unsigned scales[] = {100, 1000, 5000, 10000};
+    for (unsigned scale = 0; scale < sizeof scales / sizeof *scales; ++scale) {
+        file = fopen(argv[1], "wb");
+        assert(file);
+        fputs("BOLADAO1\tEscala\n", file);
+        for (unsigned i = 0; i < scales[scale]; ++i)
+            fprintf(file, "j%u\tTEST%05u\tJ\thttps://e.org/x\t128\tALL\n", i, i);
+        assert(fclose(file) == 0);
+        const unsigned expected = scales[scale] < LIBRARY_LIMIT ? scales[scale] : LIBRARY_LIMIT;
+        assert(library_read(argv[1], &result) && result.count == expected);
+    }
+    /* Ausente e corrompido falham limpo, sem travar. */
+    assert(remove(argv[1]) == 0);
+    assert(!library_read(argv[1], &result));
+    file = fopen(argv[1], "wb");
+    assert(file);
+    fputs("isto nao e uma biblioteca\n", file);
+    assert(fclose(file) == 0);
+    assert(!library_read(argv[1], &result));
     assert(remove(argv[1]) == 0);
 }

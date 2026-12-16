@@ -1,4 +1,21 @@
-# PS3 Boladão 0.3.0 · Prévia nativa
+# PS3 Boladão 0.4.2 · Prévia nativa
+
+## Abertura em etapas (0.4.2)
+
+A 0.4.1 mostrou tela azul sem menu no PS3 físico. A 0.4.2 abre em 8 etapas na thread principal, sem thread de startup. Cada etapa muda a cor de fundo, acende um bloco a mais e grava uma linha sincronizada em `/dev_hdd0/game/BOLD00001/USRDIR/boot.log`, somente na pasta do próprio app.
+
+| Etapa | Cor de fundo | O que faz |
+| --- | --- | --- |
+| 0 | azul-arroxeado | vídeo (primeira tela, antes de qualquer leitura) |
+| 1 | azul-marinho | fonte e capas |
+| 2 | verde-escuro | controle e callback do sistema |
+| 3 | marrom | jogos instalados |
+| 4 | roxo-escuro | bibliotecas locais |
+| 5 | vinho | jogos do PKGi |
+| 6 | petróleo | favoritos e fila |
+| 7 | azul-noite | menu |
+
+Se travar, fotografe a tela: a cor e os blocos acesos dizem a etapa. Start ou Círculo volta ao XMB durante a abertura e no menu; o botão PS continua valendo. O menu abre mesmo sem rede, sem catálogo, com catálogo corrompido ou sem PKGi. Rollback: reinstale o PKG da 0.4.1 por cima; os dados privados do app ficam na mesma pasta `BOLD00001`.
 
 ## Homologação em console
 

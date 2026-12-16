@@ -94,7 +94,7 @@ def main():
     bin_dir = sdk / 'bin'
     cross = sdk / 'ppu/bin'
     run(cross / 'powerpc64-ps3-elf-gcc.exe', '-std=gnu17', '-O2', '-Wall', '-Wextra',
-        '-Werror', '-mcpu=cell', '-ffunction-sections', '-fdata-sections',
+        '-Werror', '-mcpu=cell', '-mstrict-align', '-ffunction-sections', '-fdata-sections',
         '-Wl,--gc-sections', '-I', build, '-I', sdk / 'portlibs/ppu/include',
         ROOT / 'main.c', ROOT / 'transfer.c', ROOT / 'library.c', ROOT / 'pkgi.c', ROOT / 'artwork.c',
         '-L', sdk / 'portlibs/ppu/lib',
@@ -106,7 +106,7 @@ def main():
     run(bin_dir / 'make_self_npdrm.exe', elf, package / 'USRDIR/EBOOT.BIN', CONTENT_ID)
     sfo = ElementTree.parse(bin_dir / 'sfo.xml')
     for field in ('APP_VER', 'VERSION'):
-        sfo.find(f"value[@name='{field}']").text = '04.01'
+        sfo.find(f"value[@name='{field}']").text = '04.02'
     template = build / 'sfo.xml'
     sfo.write(template, encoding='utf-8', xml_declaration=True)
     run(bin_dir / 'sfo.exe', '--title', 'PS3 BOLADÃO', '--appid', TITLE_ID,

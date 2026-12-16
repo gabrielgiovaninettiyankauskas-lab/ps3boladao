@@ -1,3 +1,25 @@
+# Homologação da prévia 0.4.2
+
+A 0.4.2 corrige a abertura após a tela azul sem menu da 0.4.1 no PS3 físico. Nenhuma versão foi homologada fisicamente ainda; esta página separa o que foi verificado em host do que exige o console.
+
+| Verificação | Resultado |
+| --- | --- |
+| Hashes/tamanhos do PKG/ZIP 0.4.1 contra o diagnóstico | Conferem |
+| Testes de host: PKGi e biblioteca com 100, 1000, 5000 e 10000 registros, ausente e corrompido | Aprovados |
+| Site: build, testes, links e downloads da 0.4.1 | Aprovados |
+| Compilação PPU e inspeção do PKG 0.4.2 (PARAM.SFO 04.02, ICON0, EBOOT, capas) | Aprovado em build local e no workflow |
+| Abertura no PS3 físico, marcadores, controle, retorno ao XMB | Exige PS3 físico |
+| GTA San Andreas e save após o teste | Exige PS3 físico |
+
+## Checklist físico mínimo
+
+1. No perfil original, faça uma cópia verificável do save do GTA San Andreas (pendrive, quando a edição permitir). Se não houver cópia verificável, adie o teste.
+2. Instale somente o PKG do Boladão (`BOLD00001`), sem alterar firmware, HEN/CFW ou configurações.
+3. Abra o app e observe as etapas: cor de fundo, blocos acesos e texto da etapa. Se parar, fotografe a tela inteira.
+4. No menu, navegue com o direcional, L1/R1 e X. Saia com Start ou Círculo e confira o retorno ao XMB. Repita abrindo de novo.
+5. Volte ao perfil original, abra o GTA San Andreas e confira que o save é reconhecido. Não compartilhe o save.
+6. Se travar, o diagnóstico fica em `/dev_hdd0/game/BOLD00001/USRDIR/boot.log`. Rollback: reinstale o PKG da 0.4.1.
+
 # Homologação da prévia 0.1
 
 Na **0.1.1**, os três downloads oficiais do catálogo foram concluídos no navegador do PC. Os três arquivos foram conferidos por cabeçalho, tamanho, identificação e SHA-256. O PKG do aplicativo foi recompilado, extraído e conferido, incluindo o executável PowerPC e o PARAM.SFO 01.01. Testar a transferência da biblioteca nativa, abrir os jogos e verificar HEN/CFW ainda exige o console.
