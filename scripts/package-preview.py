@@ -19,10 +19,10 @@ with tempfile.TemporaryDirectory() as work:
     tool = Path(os.environ["PS3_SDK_PATH"]) / "bin/pkg.exe"
     subprocess.run([str(tool), "-x", str(pkg)], cwd=work, check=True)
     contents = Path(work) / "UP0001-BOLD00001_00-PS3BOLADAO000001"
-    assert b"02.00\0" in (contents / "PARAM.SFO").read_bytes()
+    assert b"03.00\0" in (contents / "PARAM.SFO").read_bytes()
     assert (contents / "USRDIR/EBOOT.BIN").read_bytes().startswith(b"SCE\0")
     assert len(list((contents / "USRDIR/covers").glob("*.argb"))) >= 3
-versioned = out / "PS3_BOLADAO_0_2_0_preview.pkg"
+versioned = out / "PS3_BOLADAO_0_3_0_preview.pkg"
 versioned.write_bytes(data)
 checksum_file = versioned.with_suffix(".sha256")
 checksum_file.write_text(f"{checksum}  {versioned.name}\n", encoding="ascii")
@@ -33,6 +33,6 @@ with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zip_out:
 with zipfile.ZipFile(archive) as zipped:
     assert zipped.testzip() is None and zipped.read(versioned.name) == data
 (root / "site/release.json").write_text(json.dumps({
-    "version": "0.2.0", "public": True, "tag": "v0.2.0-preview",
+    "version": "0.3.0", "public": True, "tag": "v0.3.0-preview",
     "pkg": versioned.name, "zip": archive.name, "sha256": checksum, "direct": True,
 }, indent=2) + "\n", encoding="utf-8")

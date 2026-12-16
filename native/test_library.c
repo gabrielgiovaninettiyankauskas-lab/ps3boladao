@@ -28,12 +28,29 @@ int main(int argc, char **argv)
     assert(file);
     fputs(row, file);
     assert(fclose(file) == 0);
-    assert(!library_read(argv[1], &result));
+    assert(library_read(argv[1], &result) && result.count == 1);
     file = fopen(argv[1], "wb");
     assert(file);
     fputs("BOLADAO1\tPessoal\n", file);
     fputs("teste\tABCD12345\tJogo\thttps://example.org/jogo.pkg\t900000000000\tEUR\n", file);
     assert(fclose(file) == 0);
     assert(!library_read(argv[1], &result));
+    file = fopen(argv[1], "wb");
+    assert(file);
+    fputs("BOLADAO1,\"Pessoal, CSV\"\njogo,ABCD12345,\"Jogo \"\"B\"\"\",https://example.org/jogo.pkg,128,EUR\n", file);
+    assert(fclose(file) == 0);
+    assert(library_read(argv[1], &result) && !strcmp(result.items[0].name, "Jogo \"B\""));
+    file = fopen(argv[1], "wb");
+    assert(file);
+    fputs("{\"library\":\"JSON\",\"items\":[{\"id\":\"jogo\",\"title_id\":\"ABCD12345\",\"name\":\"Jogo \\u00e9\",\"download_url\":\"https://example.org/jogo.pkg\",\"download_size_bytes\": 128,\"metadata\":[{},null]}]}", file);
+    assert(fclose(file) == 0);
+    assert(library_read(argv[1], &result) && result.items[0].size == 128);
+    file = fopen(argv[1], "wb");
+    assert(file);
+    fputs("BOLADAO1\tCapacidade\n", file);
+    for (unsigned i = 0; i < LIBRARY_LIMIT; ++i)
+        fprintf(file, "jogo%u\tTEST%05u\tJogo\thttps://example.org/jogo.pkg\t128\tALL\n", i, i);
+    assert(fclose(file) == 0);
+    assert(library_read(argv[1], &result) && result.count == LIBRARY_LIMIT);
     assert(remove(argv[1]) == 0);
 }

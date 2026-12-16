@@ -36,3 +36,30 @@ PS3DK, PSL1GHT, Tiny3D e libfont3d fornecem as ferramentas e o runtime homebrew.
 A página `/comercial.html` e o arquivo `/bibliotecas/comercial.json` usam os nomes e identificadores do relatório de plataforma do Wikidata (CC0). São fichas informativas. As bibliotecas de homebrew continuam oferecendo os links verificados dos autores.
 
 Para atualizar o snapshot, execute `python3 scripts/import-wikidata.py` e, em seguida, `npm test` e `npm run build`. A ação Atualizar catálogo comercial pode executar esse processo na branch `catalogo-comercial` para revisão antes da publicação. A compilação de produção usa o snapshot versionado.
+# PS3 Boladão 0.3.0 · Prévia nativa
+
+## Homologação em console
+
+1. Entre no perfil que possui o save do GTA San Andreas. No utilitário de dados salvos correspondente à edição, use Triângulo e copie o save para um pendrive quando disponível. Confira a cópia. Se a edição não oferecer uma cópia verificável, adie a homologação.
+2. Instale somente o PKG do Boladão, com ID `BOLD00001`. Use a configuração atual do console.
+3. Abra Bibliotecas com L1/R1 e importe uma fonte com X. Escolha um homebrew que ainda não esteja instalado. Observe a fila. Interrompa com Triângulo, reabra o app e confira a retomada. A fonte precisa confirmar um ETag forte e o intervalo para continuar do mesmo ponto.
+4. Quando terminar, pressione X para preparar o PKG. No XMB, instale o arquivo cujo nome começa com BOLD00001 e abra o homebrew pelo menu Jogo. Registre modelo, firmware, tipo de desbloqueio, resolução, título e resultado.
+5. Volte ao perfil original e confira que o San Andreas abre e reconhece o save. Registre apenas o resultado, sem compartilhar o save.
+
+O app lê nomes e metadados de jogos instalados. Os downloads, a fila, os catálogos e os parciais ficam em `/dev_hdd0/game/BOLD00001/USRDIR`. A preparação no XMB cria um arquivo novo em `/dev_hdd0/packages` com nome iniciado por BOLD00001. Se o destino já existir, o app recusa a cópia. A desinstalação do Boladão pelo XMB remove os dados privados do próprio app. A cópia preparada pode continuar no Gerenciador de Pacotes.
+
+## Fontes pessoais
+
+A aba Bibliotecas reserva oito posições para URLs pessoais HTTPS. X importa ou atualiza, Quadrado abre a cópia local e Triângulo edita a URL. Cada fonte aceita 512 títulos e 512 KiB. IDs de arquivo usam letras minúsculas, números e hífens. O identificador PS3 tem nove caracteres. O app preserva a lista válida anterior se uma atualização falhar.
+
+Em TSV ou CSV, use BOLADAO1 e o nome da fonte na primeira linha. As próximas linhas têm ID de arquivo, identificador PS3, nome, URL HTTPS, tamanho em bytes, região ALL/USA/EUR/JPN e SHA-256 opcional. Use 0 para tamanho desconhecido. Em CSV, campos com vírgulas ficam entre aspas.
+
+Em JSON, use o objeto com as chaves library e items que o site oferece para Brewology e PS3 World. As entradas usam id, title_id, name, download_url, download_size_bytes, region e sha256. O catálogo comercial offline é um índice informativo. Na prévia, firmware, instalação e execução ainda precisam de validação no console.
+
+@' | Set-Content -Encoding UTF8 $nativePath
+[IO.File]::AppendAllText($nativePath,$tail,[Text.UTF8Encoding]::new($false))
+@'
+
+## Antes de testar no PS3
+
+Faça uma cópia verificável do save do GTA San Andreas no perfil original. Consulte o roteiro em [Homologação em console](native/README.md#homologação-em-console) e o [tutorial oficial do Boladão](https://ps3boladao.netlify.app/#tutorial). A prévia 0.3.0 mantém downloads privados e prepara uma cópia com nome próprio para instalação pelo XMB.

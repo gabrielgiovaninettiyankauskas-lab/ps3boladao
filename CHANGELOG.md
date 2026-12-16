@@ -1,5 +1,13 @@
 # Histórico
 
+## 0.3.0-preview
+
+- Downloads e parciais isolados na pasta do app. A preparação manual para o XMB cria um PKG com nome identificado e recusa arquivos já existentes.
+- Bloqueio de download ou preparação quando o ID do título já ocupa uma pasta no console.
+- Oito fontes pessoais, JSON/CSV/TSV, deduplicação na origem e lista geral, até 512 títulos por fonte.
+- Catálogo comercial informativo também no app, com consulta offline, busca e paginação.
+- SHA-256 verificado quando informado pela fonte. Instalação e execução seguem pelo XMB e aguardam teste físico.
+
 ## 0.2.0-preview
 
 - Brewology e PS3 World podem atualizar o catálogo com X. Há dois espaços para fontes pessoais HTTPS e uma cópia local para falhas de rede.

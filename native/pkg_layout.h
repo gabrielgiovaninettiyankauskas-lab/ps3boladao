@@ -8,7 +8,13 @@
 #include <inttypes.h>
 
 #define PKG_HEADER_BYTES 96
-#define PKG_SIZE_LIMIT (16ULL * 1024 * 1024 * 1024)
+#define PKG_SIZE_LIMIT (64ULL * 1024 * 1024 * 1024)
+#define PKG_RESERVE (256ULL * 1024 * 1024)
+
+static inline uint64_t pkg_space_needed(uint64_t size, uint64_t already_written)
+{
+    return size * 2 - already_written + PKG_RESERVE;
+}
 
 static inline uint64_t pkg_uint64(const unsigned char *bytes)
 {

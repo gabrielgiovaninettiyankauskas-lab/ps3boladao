@@ -2,6 +2,7 @@
 #include "library.h"
 #include "pkg_layout.h"
 #include <cell/cell_fs.h>
+#include <cell/hash/libsha256.h>
 #include <http/https.h>
 #include <ssl/ssl.h>
 #include <net/net.h>
@@ -14,8 +15,8 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
-
-#define RESERVE (256ULL * 1024 * 1024)
+#include <errno.h>
+#include <fcntl.h>
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t thread;
@@ -41,7 +42,46 @@ bool storage_free(uint64_t *bytes)
 
 static void path(char *out, size_t count, const Game *game, bool partial)
 {
-    snprintf(out, count, "%s/%s.%s", PACKAGES, game->id, partial ? "part" : "pkg");
+    snprintf(out, count, "%s/%s.%s", APP_DOWNLOADS, game->id, partial ? "part" : "pkg");
+}
+
+void export_path(char *out, unsigned size, const Game *game)
+{
+    snprintf(out, size, "%s/BOLD00001-%s-%s.pkg", PACKAGES, game->title_id, game->id);
+}
+
+bool installation_slot_free(const Game *game)
+{
+    const char *id = game->title_id;
+    if (!id || strlen(id) != 9 || strspn(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != 9 ||
+        !strcmp(id, "BOLD00001")) return false;
+    char target[48];
+    struct stat info;
+    if (stat("/dev_hdd0/game", &info) || !S_ISDIR(info.st_mode)) return false;
+    snprintf(target, sizeof target, "/dev_hdd0/game/%s", id);
+    return stat(target, &info) != 0 && errno == ENOENT;
+}
+
+static bool hash_matches(const Game *game, const char *file)
+{
+    if (!game->sha256 || !*game->sha256) return true;
+    FILE *input = fopen(file, "rb");
+    if (!input) return false;
+    CellSha256WorkArea context;
+    unsigned char data[16384], digest[CELL_SHA256_DIGEST_SIZE];
+    size_t count;
+    bool ok = cellSha256BlockInit(&context) == 0;
+    while (ok && !atomic_load(&stop) && (count = fread(data, 1, sizeof data, input)) != 0)
+        ok = cellSha256BlockUpdate(&context, data, (unsigned)count) == 0;
+    ok = ok && !atomic_load(&stop) && !ferror(input) &&
+         cellSha256BlockResult(&context, digest) == 0;
+    fclose(input);
+    if (!ok) return false;
+    const char hex[] = "0123456789abcdef";
+    for (unsigned i = 0; i < sizeof digest; ++i)
+        if (hex[digest[i] >> 4] != game->sha256[i * 2] ||
+            hex[digest[i] & 15] != game->sha256[i * 2 + 1]) return false;
+    return true;
 }
 
 uint64_t package_bytes(const Game *game, bool partial)
@@ -67,7 +107,7 @@ int remove_partial(const Game *game)
     char file[160];
     path(file, sizeof file, game, true);
     const int result = unlink(file);
-    snprintf(file, sizeof file, "%s/%s.resume", PACKAGES, game->id);
+    snprintf(file, sizeof file, "%s/%s.resume", APP_DOWNLOADS, game->id);
     unlink(file);
     return result;
 }
@@ -171,7 +211,8 @@ static void *download(void *argument)
     if (!library) {
         path(temporary, sizeof temporary, game, true);
         path(destination, sizeof destination, game, false);
-        snprintf(metadata, sizeof metadata, "%s/%s.resume", PACKAGES, game->id);
+        if (!installation_slot_free(game)) { value.code = 20; goto done; }
+        snprintf(metadata, sizeof metadata, "%s/%s.resume", APP_DOWNLOADS, game->id);
         offset = resumable(game, temporary, metadata, etag, &original_total);
     } else snprintf(temporary, sizeof temporary, "%s/library.incoming", APP_DATA);
     value.code = 1;
@@ -232,7 +273,9 @@ static void *download(void *argument)
         (rc = httpResponseGetStatusCode(transaction, &status)) < 0) goto done;
     if (status != 200 && !(offset && status == 206)) {
         if (offset && status == 416) unlink(metadata);
-        rc = status; value.code = 2; goto done;
+        rc = status;
+        value.code = status == 404 || status == 410 ? 21 : 2;
+        goto done;
     }
     if (httpResponseGetContentLength(transaction, &value.total) < 0) value.total = 0;
     if (library) {
@@ -282,13 +325,13 @@ static void *download(void *argument)
     }
     if (!storage_free(&available)) { value.code = 10; goto done; }
     // Estimate: keep room for the PKG and one equally large installed copy.
-    const uint64_t needed_space = (value.total ? value.total : game->expected_size) * 2 - offset + RESERVE;
+    const uint64_t needed_space = pkg_space_needed(value.total ? value.total : game->expected_size, offset);
     if (available < needed_space) {
         value.missing = needed_space - available;
         value.code = 4;
         goto done;
     }
-    mkdir(PACKAGES, 0775);
+    mkdir(APP_DOWNLOADS, 0700);
     if (!offset) unlink(metadata);
     if (!(output = fopen(temporary, offset ? "ab" : "wb"))) { value.code = 10; goto done; }
     if (!offset && response_header(transaction, "ETag", response_tag) && strong_etag(response_tag)) {
@@ -316,7 +359,7 @@ static void *download(void *argument)
         }
         if ((value.received & ((1024 * 1024) - 1)) < sizeof buffer) {
             if (!storage_free(&available)) { value.code = 10; goto done; }
-            uint64_t needed = RESERVE + count;
+            uint64_t needed = PKG_RESERVE + count;
             if (!value.total) needed += value.received + count;
             if (available < needed) {
                 value.code = 4;
@@ -338,7 +381,7 @@ static void *download(void *argument)
                     goto done;
                 }
                 if (!storage_free(&available)) { value.code = 10; goto done; }
-                const uint64_t required = declared_size * 2 - value.received + RESERVE;
+                const uint64_t required = pkg_space_needed(declared_size, value.received);
                 if (available < required) {
                     value.missing = required - available;
                     value.code = 4;
@@ -364,7 +407,9 @@ static void *download(void *argument)
     }
     rc = fclose(output);
     output = NULL;
-    if (rc || rename(temporary, destination)) { value.code = 10; goto done; }
+    if (rc) { value.code = 10; goto done; }
+    if (!hash_matches(game, temporary)) { value.code = 23; goto done; }
+    if (rename(temporary, destination)) { value.code = 10; goto done; }
     unlink(metadata);
     value.code = 0;
     value.state = COMPLETE;
@@ -389,17 +434,70 @@ done:
     return NULL;
 }
 
-bool transfer_start(const Game *game)
+static void *export_package(void *argument)
+{
+    const Game *game = argument;
+    Transfer value = {.state = EXPORTING, .code = 10};
+    char input[160], output[160], buffer[32768];
+    FILE *source = NULL;
+    bool created = false;
+    int destination = -1;
+    if (!installation_slot_free(game)) { value.code = 20; goto done; }
+    value.total = package_bytes(game, false);
+    if (!value.total) { value.code = 17; goto done; }
+    uint64_t free_bytes;
+    if (!storage_free(&free_bytes)) goto done;
+    const uint64_t needed = pkg_space_needed(value.total, 0);
+    if (free_bytes < needed) {
+        value.missing = needed - free_bytes;
+        value.code = 4;
+        goto done;
+    }
+    path(input, sizeof input, game, false);
+    export_path(output, sizeof output, game);
+    if (!hash_matches(game, input)) { value.code = 23; goto done; }
+    source = fopen(input, "rb");
+    if (!source) goto done;
+    mkdir(PACKAGES, 0775);
+    destination = open(output, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (destination < 0) {
+        if (errno == EEXIST) value.code = 22;
+        goto done;
+    }
+    created = true;
+    while (!atomic_load(&stop) && value.received < value.total) {
+        const uint64_t remaining = value.total - value.received;
+        const size_t count = fread(buffer, 1, remaining > sizeof buffer ? sizeof buffer : (size_t)remaining, source);
+        if (!count || write(destination, buffer, count) != (ssize_t)count) break;
+        value.received += count;
+        publish(value);
+    }
+    const int closed = close(destination);
+    if (!closed && value.received == value.total && !atomic_load(&stop)) {
+        value.state = EXPORTED;
+        value.code = 0;
+    }
+done:
+    if (source) fclose(source);
+    if (value.state != EXPORTED) {
+        if (created) unlink(output);
+        value.state = FAILED;
+    }
+    publish(value);
+    return NULL;
+}
+
+static bool start_worker(const Game *game, bool exporting)
 {
     const Transfer previous = transfer_snapshot();
-    if (previous.state == CONNECTING || previous.state == DOWNLOADING) return false;
+    if (previous.state == CONNECTING || previous.state == DOWNLOADING || previous.state == EXPORTING) return false;
     if (joinable) {
         pthread_join(thread, NULL);
         joinable = false;
     }
     atomic_store(&stop, false);
-    publish((Transfer){.state = CONNECTING});
-    int result = pthread_create(&thread, NULL, download, (void *)game);
+    publish((Transfer){.state = exporting ? EXPORTING : CONNECTING});
+    int result = pthread_create(&thread, NULL, exporting ? export_package : download, (void *)game);
     if (result) {
         publish((Transfer){.state = FAILED, .code = 18, .detail = result});
         return false;
@@ -408,10 +506,14 @@ bool transfer_start(const Game *game)
     return true;
 }
 
+bool transfer_start(const Game *game) { return start_worker(game, false); }
+bool transfer_export(const Game *game) { return game && start_worker(game, true); }
+
 bool transfer_library(const char *url)
 {
     const Transfer previous = transfer_snapshot();
-    if (previous.state == CONNECTING || previous.state == DOWNLOADING || !library_https(url)) return false;
+    if (previous.state == CONNECTING || previous.state == DOWNLOADING ||
+        previous.state == EXPORTING || !library_https(url)) return false;
     memcpy(library_url, url, strlen(url) + 1);
     return transfer_start(NULL);
 }

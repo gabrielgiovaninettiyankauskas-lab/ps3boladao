@@ -22,8 +22,14 @@ def assets(build, package):
     items = ['{' + ', '.join(literal(item.get(key) or '') for key in (
         'id', 'title_id', 'name', 'author', 'category', 'description', 'version',
         'download_url', 'source_url', 'notice',
-    )) + f', {item.get("download_size_bytes") or 0}ULL, "ALL"' + '}' for item in catalog]
+    )) + f', {item.get("download_size_bytes") or 0}ULL, "ALL", {literal(item.get("sha256") or "")}' + '}' for item in catalog]
     (build / 'catalog.h').write_text(',\n'.join(items), encoding='utf-8')
+    commercial = json.loads((ROOT.parent / 'site/catalogo-comercial.json').read_text(encoding='utf-8'))
+    entries = [
+        '{' + literal(item['id']) + ',' + literal(item['name']) + '}'
+        for item in commercial['items']
+    ]
+    (build / 'commercial.h').write_text(',\n'.join(entries), encoding='utf-8')
     artwork = ROOT.parent / 'site/assets/catalogo'
     covers = package / 'USRDIR/covers'
     covers.mkdir(exist_ok=True)
@@ -92,13 +98,13 @@ def main():
         ROOT / 'main.c', ROOT / 'transfer.c', ROOT / 'library.c', '-L', sdk / 'portlibs/ppu/lib',
         '-Wl,--start-group', '-lfont3d', '-ltiny3d', '-lrsx', '-lgcm_sys',
         '-lio', '-lsysutil', '-lsysmodule', '-lhttp', '-lhttputil', '-lssl',
-        '-lnet', '-lfs_stub', '-lrt', '-llv2', '-lm', '-Wl,--end-group', '-o', raw)
+        '-lnet', '-lfs_stub', '-lsha256', '-lrt', '-llv2', '-lm', '-Wl,--end-group', '-o', raw)
     run(cross / 'powerpc64-ps3-elf-strip.exe', raw, '-o', elf)
     run(bin_dir / 'sprxlinker.exe', elf)
     run(bin_dir / 'make_self_npdrm.exe', elf, package / 'USRDIR/EBOOT.BIN', CONTENT_ID)
     sfo = ElementTree.parse(bin_dir / 'sfo.xml')
     for field in ('APP_VER', 'VERSION'):
-        sfo.find(f"value[@name='{field}']").text = '02.00'
+        sfo.find(f"value[@name='{field}']").text = '03.00'
     template = build / 'sfo.xml'
     sfo.write(template, encoding='utf-8', xml_declaration=True)
     run(bin_dir / 'sfo.exe', '--title', 'PS3 BOLADÃO', '--appid', TITLE_ID,
