@@ -1,5 +1,12 @@
 # Histórico
 
+## 0.1.3-preview
+
+- Importação automatizada de PKGs selecionados de PS3 World, com leitura integral, validação estrutural, identificador e SHA-256.
+- Ícones do menu dentro do app para os títulos com arte verificada, lidos sob demanda em três espaços de textura reutilizáveis. Os outros títulos usam cartões com categoria e autor.
+- Os favoritos da prévia anterior continuam sendo lidos quando o catálogo inicial cresce.
+- A importação remota pelo console e a homologação física continuam pendentes.
+
 ## 0.1.2-preview
 
 - O site permite pesquisar por nome, filtrar por biblioteca e baixar as listas JSON de Brewology e PS3 World. Os arquivos contêm metadados e links para os pacotes dos autores.

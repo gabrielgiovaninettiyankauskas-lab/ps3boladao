@@ -24,6 +24,24 @@ def assets(build, package):
         'download_url', 'source_url', 'notice',
     )) + f", {item.get('download_size_bytes') or 0}ULL" + '}' for item in catalog]
     (build / 'catalog.h').write_text(',\n'.join(items), encoding='utf-8')
+    artwork = ROOT.parent / 'site/assets/catalogo'
+    covers = package / 'USRDIR/covers'
+    covers.mkdir(exist_ok=True)
+    for item in catalog:
+        title = item.get('title_id')
+        if not title:
+            continue
+        icon_path = artwork / (title + '.png')
+        if not icon_path.is_file():
+            continue
+        with Image.open(icon_path) as image:
+            image = image.convert('RGBA')
+            image.thumbnail((160, 88), Image.Resampling.LANCZOS)
+            tile = Image.new('RGBA', (160, 88), (17, 25, 50, 255))
+            tile.alpha_composite(image, ((160-image.width)//2, (88-image.height)//2))
+            red, green, blue, alpha = tile.split()
+            (covers / (title + '.argb')).write_bytes(
+                Image.merge('RGBA', (alpha, red, green, blue)).tobytes())
     font = ImageFont.load_default(size=23)
     glyphs = bytearray()
     for code in range(32, 256):
@@ -80,7 +98,7 @@ def main():
     run(bin_dir / 'make_self_npdrm.exe', elf, package / 'USRDIR/EBOOT.BIN', CONTENT_ID)
     sfo = ElementTree.parse(bin_dir / 'sfo.xml')
     for field in ('APP_VER', 'VERSION'):
-        sfo.find(f"value[@name='{field}']").text = '01.02'
+        sfo.find(f"value[@name='{field}']").text = '01.03'
     template = build / 'sfo.xml'
     sfo.write(template, encoding='utf-8', xml_declaration=True)
     run(bin_dir / 'sfo.exe', '--title', 'PS3 BOLADÃO', '--appid', TITLE_ID,

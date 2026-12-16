@@ -56,6 +56,10 @@ static bool opening = true;
 static char search[13], notice[128];
 static unsigned letter, frame;
 static uint64_t free_bytes;
+enum { COVER_WIDTH = 160, COVER_HEIGHT = 88, COVER_BYTES = COVER_WIDTH * COVER_HEIGHT * 4 };
+static unsigned char *cover_memory;
+static const Game *cover_game[3];
+static bool cover_valid[3];
 static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ";
 
 static void panel(float x, float y, float w, float h, uint32_t top, uint32_t bottom)
@@ -66,6 +70,30 @@ static void panel(float x, float y, float w, float h, uint32_t top, uint32_t bot
     tiny3d_VertexPos(x + w, y + h, 10); tiny3d_VertexColor(bottom);
     tiny3d_VertexPos(x, y + h, 10); tiny3d_VertexColor(bottom);
     tiny3d_End();
+}
+
+static bool cover(const Game *game, unsigned slot, float x, float y, float w, float h)
+{
+    if (!cover_memory || !*game->title_id) return false;
+    unsigned char *tile = cover_memory + slot * COVER_BYTES;
+    if (cover_game[slot] != game) {
+        cover_game[slot] = game;
+        char name[128];
+        snprintf(name, sizeof name, "%s/covers/%s.argb", APP_DATA, game->title_id);
+        FILE *file = fopen(name, "rb");
+        cover_valid[slot] = file && fread(tile, 1, COVER_BYTES, file) == COVER_BYTES;
+        if (file) fclose(file);
+    }
+    if (!cover_valid[slot]) return false;
+    tiny3d_SetTexture(0, tiny3d_TextureOffset(tile), COVER_WIDTH, COVER_HEIGHT,
+                      COVER_WIDTH * 4, TINY3D_TEX_FORMAT_A8R8G8B8, 1);
+    tiny3d_SetPolygon(TINY3D_QUADS);
+    tiny3d_VertexPos(x,y,9); tiny3d_VertexColor(WHITE); tiny3d_VertexTexture(0,0);
+    tiny3d_VertexPos(x+w,y,9); tiny3d_VertexColor(WHITE); tiny3d_VertexTexture(1,0);
+    tiny3d_VertexPos(x+w,y+h,9); tiny3d_VertexColor(WHITE); tiny3d_VertexTexture(1,1);
+    tiny3d_VertexPos(x,y+h,9); tiny3d_VertexColor(WHITE); tiny3d_VertexTexture(0,1);
+    tiny3d_End();
+    return true;
 }
 
 static void label(int x, int y, int size, uint32_t color, const char *utf8)
@@ -200,8 +228,8 @@ static void favorites_io(bool write)
         if (!wrote || closed || rename(temporary, file))
             snprintf(notice, sizeof notice, "BOL-010  Falha ao salvar favoritos.");
     } else {
-        if (fread(bytes, 1, sizeof bytes, stream) == sizeof bytes)
-            for (unsigned i = 0; i < GAME_COUNT; ++i) favorites[i] = bytes[i] == 1;
+        size_t count = fread(bytes, 1, sizeof bytes, stream);
+        for (size_t i = 0; i < count; ++i) favorites[i] = bytes[i] == 1;
         fclose(stream);
     }
 }
@@ -245,7 +273,7 @@ static void nav(void)
         snprintf(storage, sizeof storage, "%s livres no PS3", size);
     } else snprintf(storage, sizeof storage, "Armazenamento indisponível");
     label(404, 67, 16, loaded_storage && free_bytes < 1073741824 ? WARNING : CYAN, storage);
-    label(744, 69, 13, LAVENDER, "0.1.2");
+    label(744, 69, 13, LAVENDER, "0.1.3");
 }
 
 static bool busy(Transfer state);
@@ -255,8 +283,10 @@ static void card(const Game *game, unsigned index, int x, bool focus)
     panel(x, 171, 246, 223, focus ? CYAN : 0x34426aff, focus ? 0xb574ffff : 0x253254ff);
     panel(x + 3, 174, 240, 217, 0x141b36ff, 0x101730ff);
     panel(x + 12, 184, 222, 96, palette[index % 3], 0x121a38ff);
-    label(x + 23, 214, 22, WHITE, game->category);
-    label(x + 22, 251, 13, WHITE, game->author);
+    if (!cover(game, (unsigned)(x - 42) / 259, x + 36, 184, 174.55f, 96)) {
+        label(x + 23, 214, 22, WHITE, game->category);
+        label(x + 22, 251, 13, WHITE, game->author);
+    }
     label(x + 12, 289, 17, WHITE, game->name);
     label(x + 12, 320, 14, MUTED, favorites[index] ? "Favorito" :
           !strcmp(game->category, "Port") ? "Exige arquivos próprios" : "Jogo independente");
@@ -267,8 +297,9 @@ static void details(void)
 {
     const Game *game = &catalog[selected_game];
     panel(40, 125, 225, 286, palette[selected_game % 3], 0x131932ff);
-    label(54, 192, 22, WHITE, game->category);
-    label(54, 227, 17, WHITE, game->author);
+    cover(game, 0, 48, 147, 208, 114.4f);
+    label(54, 280, 22, WHITE, game->category);
+    label(54, 315, 17, WHITE, game->author);
     label(282, 132, 25, WHITE, game->name);
     wrap(282, 179, 17, 48, game->description);
     char line[100], size[32];
@@ -613,6 +644,7 @@ int main(void)
     if (!texture) return 2;
     ResetFont();
     AddFontFromBitmapArray(bitmap, texture, 32, 255, 16, 32, 8, BIT7_FIRST_PIXEL);
+    cover_memory = tiny3d_AllocTexture(3 * COVER_BYTES);
     tiny3d_BlendFunc(1, TINY3D_BLEND_FUNC_SRC_RGB_SRC_ALPHA |
                      TINY3D_BLEND_FUNC_SRC_ALPHA_ONE,
                      TINY3D_BLEND_FUNC_DST_RGB_ONE_MINUS_SRC_ALPHA |
