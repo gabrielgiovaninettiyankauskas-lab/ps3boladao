@@ -2,6 +2,7 @@
 #include "library.h"
 #include "pkgi.h"
 #include "artwork.h"
+#include "boot_progress.h"
 #include <cell/sysutil_oskdialog.h>
 #include <sys/memory.h>
 #include <tiny3d.h>
@@ -68,7 +69,7 @@ static Game catalog[GAME_COUNT];
 static bool duplicate[GAME_COUNT];
 static PkgiGame *pkgi_games;
 static unsigned pkgi_count;
-static bool pkgi_truncated;
+static bool pkgi_truncated, pkgi_present;
 static time_t source_updated[SOURCE_COUNT];
 static bool source_failed[SOURCE_COUNT];
 static unsigned importing, source_selection, region_filter, compatibility_filter;
@@ -99,6 +100,16 @@ static bool favorites[GAME_COUNT], installed_readable, quit, loaded_storage, exi
 static bool font_ready, pad_ready, callback_ready;
 static FILE *boot_log_file;
 static void boot_log(const char *format, ...);
+/* Avisos nao fatais da abertura, mostrados na tela de erro ao chegar em
+   100% (e sempre gravados no boot.log com codigo e etapa). */
+#define BOOT_WARNINGS_MAX 6
+typedef struct { unsigned code, stage; char title[64], message[160]; } BootWarning;
+static BootWarning boot_warnings[BOOT_WARNINGS_MAX];
+static unsigned boot_warning_count;
+static bool boot_progress_to(unsigned stage, unsigned done, unsigned total,
+                             const char *detail);
+static void boot_warn(unsigned code, unsigned stage, const char *title,
+                      const char *message);
 static char search[13], notice[128];
 static unsigned letter, frame;
 static uint64_t free_bytes;
@@ -154,6 +165,9 @@ static void load_library_sources(void)
 {
     memcpy(catalog, bundled, sizeof bundled);
     for (unsigned source = 1; source < SOURCE_COUNT; ++source) {
+        char detail[64];
+        snprintf(detail, sizeof detail, "Fonte %u de %u", source, SOURCE_COUNT - 1);
+        if (!boot_progress_to(4, source - 1, SOURCE_COUNT - 1, detail)) return;
         char path[128];
         if (source >= 3) {
             source_path(path, sizeof path, source, "url");
@@ -169,12 +183,20 @@ static void load_library_sources(void)
         }
         source_path(path, sizeof path, source, "tsv");
         struct stat info;
-        if (!stat(path, &info) && library_read(path, &incoming)) {
+        const bool exists = !stat(path, &info);
+        if (exists && library_read(path, &incoming)) {
             mount_source(source, &incoming);
             source_updated[source] = info.st_mtim.tv_sec;
             boot_log("biblioteca %u: %u titulos", source, sources[source - 1].count);
         } else {
             boot_log("biblioteca %u: sem copia local valida", source);
+            if (exists) {
+                char message[160];
+                snprintf(message, sizeof message,
+                         "A copia local da biblioteca %u esta corrompida e foi "
+                         "ignorada. Importe a fonte de novo em Bibliotecas.", source);
+                boot_warn(BOL_BOOT_LIBRARY, 4, "Biblioteca local ignorada", message);
+            }
         }
     }
     mark_duplicates();
@@ -182,9 +204,15 @@ static void load_library_sources(void)
 
 static void load_pkgi(void)
 {
+    struct stat info;
+    pkgi_present = !stat("/dev_hdd0/game/NP00PKGI3/USRDIR/pkgi_games.txt", &info) ||
+                   !stat("/dev_hdd0/game/NP00PKGI3/USRDIR/pkgi.txt", &info);
     pkgi_games = calloc(PKGI_LIMIT, sizeof *pkgi_games);
     if (!pkgi_games) {
         boot_log("pkgi: sem memoria para o catalogo; seguindo sem ele");
+        boot_warn(BOL_BOOT_PKGI_MEMORY, 5, "Catalogo PKGi indisponivel",
+                  "Nao houve memoria para o catalogo do PKGi. O app abre sem "
+                  "ele; reinicie o console e tente de novo.");
         return;
     }
     pkgi_count = pkgi_read("/dev_hdd0/game/NP00PKGI3/USRDIR", pkgi_games, &pkgi_truncated);
@@ -292,53 +320,348 @@ static void boot_log(const char *format, ...)
     fsync(fileno(boot_log_file));
 }
 
-#define BOOT_STAGES 8
+/* Tinta de fundo por etapa (ARGB): evolui sutilmente durante a abertura,
+   mantendo o diagnostico por foto da 0.4.2 sem o visual cru dela. */
 static const uint32_t boot_tints[BOOT_STAGES] = {
-    0xff20133b, /* 0 video (cor da 0.4.1) */
-    0xff0b2a4a, /* 1 fonte */
-    0xff0b3a2a, /* 2 controle */
-    0xff3a2a0b, /* 3 instalados */
-    0xff2a0b3a, /* 4 bibliotecas */
-    0xff3a0b2a, /* 5 pkgi */
-    0xff0b3a3a, /* 6 favoritos e fila */
-    0xff0b1023  /* 7 menu */
+    0xff160f33, 0xff0a1e3d, 0xff0a2a33, 0xff0d1b3d,
+    0xff1b0f3d, 0xff260f38, 0xff0a2a2e, 0xff0b1023
 };
 static const char *const boot_names[BOOT_STAGES] = {
-    "Video", "Fonte", "Controle", "Jogos instalados",
-    "Bibliotecas", "Jogos do PKGi", "Favoritos e fila", "Menu"
+    "Vídeo", "Fonte e capas", "Controle", "Lendo jogos instalados",
+    "Carregando bibliotecas", "Lendo catálogo PKGi", "Favoritos e fila",
+    "Preparando o menu"
 };
 
-/* Marcador de etapa: a cor de fundo muda a cada etapa e os blocos acendem
-   um a um. Nao depende da fonte; uma foto da tela identifica a etapa. */
-static void boot_screen(unsigned stage)
+static unsigned boot_shown;       /* porcentagem exibida agora (0..100) */
+static unsigned boot_anim_frame;  /* relogio deterministico das particulas */
+static bool boot_abort;
+static void wrap(int x, int y, int size, unsigned columns, const char *value);
+
+static void quad4(float x1, float y1, float x2, float y2,
+                  float x3, float y3, float x4, float y4, uint32_t color)
+{
+    tiny3d_SetPolygon(TINY3D_QUADS);
+    tiny3d_VertexPos(x1, y1, 10); tiny3d_VertexColor(color);
+    tiny3d_VertexPos(x2, y2, 10); tiny3d_VertexColor(color);
+    tiny3d_VertexPos(x3, y3, 10); tiny3d_VertexColor(color);
+    tiny3d_VertexPos(x4, y4, 10); tiny3d_VertexColor(color);
+    tiny3d_End();
+}
+
+static void tri(float x1, float y1, float x2, float y2, float x3, float y3,
+                uint32_t color)
+{
+    tiny3d_SetPolygon(TINY3D_TRIANGLES);
+    tiny3d_VertexPos(x1, y1, 10); tiny3d_VertexColor(color);
+    tiny3d_VertexPos(x2, y2, 10); tiny3d_VertexColor(color);
+    tiny3d_VertexPos(x3, y3, 10); tiny3d_VertexColor(color);
+    tiny3d_End();
+}
+
+static uint32_t mix_color(uint32_t a, uint32_t b, unsigned percent)
+{
+    uint32_t out = 0;
+    for (int shift = 24; shift >= 0; shift -= 8) {
+        const unsigned ca = (a >> shift) & 0xff, cb = (b >> shift) & 0xff;
+        out |= (ca + (cb > ca ? (cb - ca) * percent / 100
+                              : -((ca - cb) * percent / 100))) << shift;
+    }
+    return out;
+}
+
+static unsigned text_width_est(int size, const char *utf8)
+{
+    unsigned chars = 0;
+    for (const unsigned char *p = (const unsigned char *)utf8; *p; ++p)
+        if ((*p & 0xc0) != 0x80) ++chars;
+    return chars * (unsigned)(size * 5 / 8);
+}
+
+static void label_center(int center_x, int y, int size, uint32_t color,
+                         const char *text)
+{
+    label(center_x - (int)text_width_est(size, text) / 2, y, size, color, text);
+}
+
+/* Fundo futurista: gradiente azul-noite/violeta, feixes diagonais, grade,
+   particulas deterministicas e scanlines suaves. So quads tiny3d. */
+static void boot_background(unsigned stage, bool alert)
+{
+    frame_begin(alert ? 0xff1d0a24 : boot_tints[stage < BOOT_STAGES ? stage : 7]);
+    panel(0, 0, 848, 512, alert ? 0x180a26ff : 0x070b24ff, 0x1a0b38ff);
+    quad4(0, 512, 340, 0, 560, 0, 220, 512, alert ? 0xff3d5a14 : 0x57ebff14);
+    quad4(848, 512, 848, 120, 640, 0, 430, 512, 0x9153f81c);
+    quad4(0, 90, 848, 0, 848, 26, 0, 130, 0x57ebff0d);
+    for (int x = 53; x < 848; x += 53)
+        panel(x, 0, 1, 512, 0x57ebff12, 0x57ebff12);
+    for (int y = 64; y < 512; y += 64)
+        panel(0, y, 848, 1, 0x9153f812, 0x9153f812);
+    for (unsigned i = 0; i < 56; ++i) {
+        const unsigned speed = 1 + i % 3;
+        const int x = (int)((i * 149 + boot_anim_frame * speed) % 848);
+        const int y = (int)((i * 83 + (boot_anim_frame / 2) * (i % 2 ? 1 : 0)) % 512);
+        const uint32_t color = i % 3 ? 0x57ebff66 : 0xb574ff66;
+        const float size = i % 5 ? 2.0f : 3.5f;
+        panel(x, y, size, size, color, color);
+    }
+    for (int y = 4; y < 512; y += 8)
+        panel(0, y, 848, 1, 0x00000022, 0x00000022);
+    panel(0, 0, 848, 3, CYAN, 0x9153f8ff);
+    panel(0, 509, 848, 3, 0x9153f8ff, CYAN);
+}
+
+static void glow_panel(float x, float y, float w, float h, uint32_t border,
+                       uint32_t top, uint32_t bottom)
+{
+    panel(x - 6, y - 6, w + 12, h + 12, (border & 0xffffff00) | 0x22,
+          (border & 0xffffff00) | 0x22);
+    panel(x - 3, y - 3, w + 6, h + 6, (border & 0xffffff00) | 0x55,
+          (border & 0xffffff00) | 0x55);
+    panel(x, y, w, h, border, border);
+    panel(x + 2, y + 2, w - 4, h - 4, top, bottom);
+    /* Cantos cortados estilo HUD. */
+    tri(x, y, x + 18, y, x, y + 18, 0x070b24ff);
+    tri(x + w, y + h, x + w - 18, y + h, x + w, y + h - 18, 0x160b38ff);
+}
+
+/* Digitos 7 segmentos neon: a porcentagem aparece mesmo sem a fonte. */
+static void seg_digit(float x, float y, float w, float h, unsigned digit,
+                      uint32_t color)
+{
+    static const unsigned char segments[10] = {
+        0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f
+    };
+    const float t = w / 5.5f, mid = y + h / 2;
+    const struct { float x, y, w, h; } parts[7] = {
+        {x + t, y, w - 2 * t, t},                 /* a */
+        {x + w - t, y + t, t, h / 2 - t},         /* b */
+        {x + w - t, mid, t, h / 2 - t},           /* c */
+        {x + t, y + h - t, w - 2 * t, t},         /* d */
+        {x, mid, t, h / 2 - t},                   /* e */
+        {x, y + t, t, h / 2 - t},                 /* f */
+        {x + t, mid - t / 2, w - 2 * t, t}        /* g */
+    };
+    for (unsigned i = 0; i < 7; ++i) {
+        const bool on = segments[digit % 10] & (1u << i);
+        const uint32_t c = on ? color : 0x57ebff14;
+        if (on)
+            panel(parts[i].x - 3, parts[i].y - 3, parts[i].w + 6,
+                  parts[i].h + 6, (color & 0xffffff00) | 0x30,
+                  (color & 0xffffff00) | 0x30);
+        panel(parts[i].x, parts[i].y, parts[i].w, parts[i].h, c, c);
+    }
+}
+
+static void seg_percent(float x, float y, float w, float h, uint32_t color)
+{
+    const float r = w * 0.30f;
+    panel(x, y, r, r, color, color);
+    panel(x + w - r, y + h - r, r, r, color, color);
+    quad4(x + w * 0.72f, y, x + w, y, x + w * 0.28f, y + h, x, y + h, color);
+}
+
+static void draw_percent(unsigned percent, float center_x, float y)
+{
+    char digits[4];
+    snprintf(digits, sizeof digits, "%u", percent > 100 ? 100 : percent);
+    const unsigned count = (unsigned)strlen(digits);
+    const float w = 50, h = 86, gap = 14, pw = 38;
+    const float total = count * w + (count - 1) * gap + gap + pw;
+    float x = center_x - total / 2;
+    for (unsigned i = 0; i < count; ++i) {
+        seg_digit(x, y, w, h, (unsigned)(digits[i] - '0'), 0x8ff4ffff);
+        x += w + gap;
+    }
+    seg_percent(x, y + 6, pw, h - 12, 0xb574ffff);
+}
+
+static void boot_header(void)
+{
+    label_center(424, 52, 54, WHITE, "PS3 BOLADÃO");
+    label_center(424, 118, 18, LAVENDER, "Seu PS3. Um novo nível.");
+    label(764, 26, 14, CYAN, "0.4.3");
+    panel(314, 146, 220, 2, CYAN, 0x9153f8ff);
+}
+
+static void draw_boot_screen(unsigned stage, unsigned percent, const char *detail)
 {
     if (stage >= BOOT_STAGES) stage = BOOT_STAGES - 1;
-    frame_begin(boot_tints[stage]);
-    for (unsigned i = 0; i < BOOT_STAGES; ++i) {
-        const uint32_t color = i <= stage ? palette[i % 3] : 0x2a3350ff;
-        panel(154 + 68 * (int)i, 300, 56, 56, color, color);
+    boot_background(stage, false);
+    boot_header();
+    glow_panel(104, 164, 640, 252, 0x57ebffaa, 0x0d1738e8, 0x140f36e8);
+    label_center(424, 182, 21, CYAN, boot_names[stage]);
+    draw_percent(percent, 424, 214);
+    if (detail && *detail) label_center(424, 312, 16, MUTED, detail);
+    /* Barra larga com gradiente ciano -> violeta e brilho na ponta. */
+    const float bar_x = 144, bar_y = 344, bar_w = 560, bar_h = 22;
+    panel(bar_x - 2, bar_y - 2, bar_w + 4, bar_h + 4, 0x57ebff66, 0x9153f866);
+    panel(bar_x, bar_y, bar_w, bar_h, 0x101a38ff, 0x0a1028ff);
+    const float filled = bar_w * (percent > 100 ? 100 : percent) / 100.0f;
+    for (unsigned slice = 0; slice < 40; ++slice) {
+        const float sx = bar_x + bar_w * slice / 40.0f;
+        if (sx >= bar_x + filled) break;
+        float sw = bar_w / 40.0f + 1;
+        if (sx + sw > bar_x + filled) sw = bar_x + filled - sx;
+        const uint32_t color = mix_color(0x2fd8ffff, 0x9153f8ff, slice * 100 / 39);
+        panel(sx, bar_y, sw, bar_h, color, mix_color(color, 0x2a0b5aff, 45));
     }
-    label(246, 150, 48, WHITE, "PS3 BOLADÃO");
-    label(246, 215, 19, LAVENDER, "Preparando suas bibliotecas...");
+    if (filled > 0) {
+        const float tip = bar_x + filled;
+        panel(tip - 8, bar_y - 5, 16, bar_h + 10, 0xffffff33, 0xffffff33);
+        panel(tip - 2, bar_y - 2, 4, bar_h + 4, 0xffffffff, 0xffffffff);
+    }
+    /* Marcas das etapas na barra + blocos acendendo (diagnostico visual). */
+    for (unsigned i = 0; i < BOOT_STAGES; ++i) {
+        const float tick = bar_x + bar_w * boot_stage_end[i] / 100.0f;
+        panel(tick - 1, bar_y - 4, 2, bar_h + 8, 0xf2f4ffaa, 0xf2f4ffaa);
+        const bool lit = percent >= boot_stage_end[i];
+        const bool current = i == stage && !lit;
+        uint32_t color = lit ? mix_color(0x2fd8ffff, 0x9153f8ff, i * 100 / 7)
+                             : current ? ((boot_anim_frame / 12) % 2 ? CYAN : 0x2a4a6aff)
+                                       : 0x232f52ff;
+        panel(144 + 70 * (int)i, 380, 62, 10, color, color);
+    }
     char line[64];
-    snprintf(line, sizeof line, "Etapa %u de %u: %s", stage + 1, BOOT_STAGES,
-             boot_names[stage]);
-    label(246, 248, 17, CYAN, line);
-    label(246, 390, 15, MUTED, "Start ou Círculo  Voltar ao XMB");
-    label(744, 470, 13, LAVENDER, "0.4.2");
+    snprintf(line, sizeof line, "Etapa %u de %u", stage + 1, BOOT_STAGES);
+    label(144, 438, 15, LAVENDER, line);
+    label_center(424, 462, 15, MUTED,
+                 "X  Pular animação    Start ou Círculo  Voltar ao XMB");
+    ++boot_anim_frame;
     tiny3d_Flip();
+}
+
+/* 0 = nada, 1 = sair (Start/Circulo/PS), 2 = pular (X). */
+static int boot_poll(void)
+{
+    cellSysutilCheckCallback();
+    if (quit) return 1;
+    if (!pad_ready) return 0;
+    padData input = {0};
+    if (ioPadGetData(0, &input) != 0 || input.len <= PAD_BUTTON_OFFSET_DIGITAL2)
+        return 0;
+    if ((input.button[PAD_BUTTON_OFFSET_DIGITAL1] & PAD_CTRL_START) ||
+        (input.button[PAD_BUTTON_OFFSET_DIGITAL2] & PAD_CTRL_CIRCLE))
+        return 1;
+    if (input.button[PAD_BUTTON_OFFSET_DIGITAL2] & PAD_CTRL_CROSS) return 2;
+    return 0;
 }
 
 static bool boot_exit_requested(void)
 {
-    cellSysutilCheckCallback();
-    if (quit) return true;
-    if (!pad_ready) return false;
-    padData input = {0};
-    return ioPadGetData(0, &input) == 0 && input.len > PAD_BUTTON_OFFSET_DIGITAL2 &&
-        ((input.button[PAD_BUTTON_OFFSET_DIGITAL1] & PAD_CTRL_START) ||
-         (input.button[PAD_BUTTON_OFFSET_DIGITAL2] & PAD_CTRL_CIRCLE));
+    return boot_abort || boot_poll() == 1;
 }
+
+/* Anima a porcentagem exibida ate o alvo ja alcancado pela etapa real.
+   Retorna false se o usuario pediu para sair. */
+static bool boot_progress_to(unsigned stage, unsigned done, unsigned total,
+                             const char *detail)
+{
+    unsigned target = boot_percent(stage, done, total);
+    if (target < boot_shown) target = boot_shown;
+    for (;;) {
+        draw_boot_screen(stage, boot_shown, detail);
+        if (boot_shown >= target) return true;
+        const int action = boot_poll();
+        if (action == 1) { boot_abort = true; return false; }
+        if (action == 2) {
+            boot_shown = target;
+            draw_boot_screen(stage, boot_shown, detail);
+            return true;
+        }
+        unsigned step = (target - boot_shown + 2) / 3;
+        if (!step) step = 1;
+        boot_shown += step;
+        if (boot_shown > target) boot_shown = target;
+    }
+}
+
+static bool boot_hold_100(void)
+{
+    for (unsigned i = 0; i < 24; ++i) {
+        draw_boot_screen(BOOT_STAGES - 1, 100, "Tudo pronto");
+        const int action = boot_poll();
+        if (action == 1) { boot_abort = true; return false; }
+        if (action == 2) return true;
+    }
+    return true;
+}
+
+static void boot_warn(unsigned code, unsigned stage, const char *title,
+                      const char *message)
+{
+    char code_text[16];
+    boot_error_code(code_text, sizeof code_text, code);
+    boot_log("aviso %s etapa %u: %s - %s", code_text, stage, title, message);
+    if (boot_warning_count >= BOOT_WARNINGS_MAX) return;
+    BootWarning *warning = &boot_warnings[boot_warning_count++];
+    warning->code = code;
+    warning->stage = stage;
+    snprintf(warning->title, sizeof warning->title, "%s", title);
+    snprintf(warning->message, sizeof warning->message, "%s", message);
+}
+
+static void draw_error_screen(bool fatal)
+{
+    boot_background(BOOT_STAGES - 1, true);
+    boot_header();
+    glow_panel(84, 164, 680, 268, 0xff4d6daa, 0x1c1030e8, 0x120c2ee8);
+    /* Icone de alerta: triangulo neon com exclamacao em quads. */
+    tri(150, 190, 196, 268, 104, 268, 0xff4d6dff);
+    tri(150, 206, 182, 258, 118, 258, 0x1c1030ff);
+    panel(146, 222, 8, 22, 0xffd166ff, 0xffd166ff);
+    panel(146, 250, 8, 8, 0xffd166ff, 0xffd166ff);
+    label(216, 184, 30, WHITE, fatal ? "Algo deu errado" : "Aviso na inicialização");
+    label(216, 224, 16, MUTED, fatal
+          ? "A abertura parou. Nenhum jogo ou save foi alterado."
+          : "O app abre mesmo assim. Nenhum jogo ou save foi alterado.");
+    const unsigned shown = boot_warning_count > 3 ? 3 : boot_warning_count;
+    for (unsigned i = 0; i < shown; ++i) {
+        const BootWarning *warning = &boot_warnings[i];
+        const int y = 248 + 58 * (int)i;
+        char code_text[16], line[96];
+        boot_error_code(code_text, sizeof code_text, warning->code);
+        panel(216, y, 118, 24, 0xff4d6d33, 0xff4d6d33);
+        label(224, y + 3, 15, 0xff8fa8ff, code_text);
+        snprintf(line, sizeof line, "%s (etapa %u de %u)", warning->title,
+                 warning->stage + 1, BOOT_STAGES);
+        label(346, y + 3, 16, WHITE, line);
+        wrap(216, y + 27, 14, 66, warning->message);
+    }
+    if (boot_warning_count > shown) {
+        char line[64];
+        snprintf(line, sizeof line, "+%u aviso(s) no boot.log",
+                 boot_warning_count - shown);
+        label(216, 248 + 58 * (int)shown, 14, WARNING, line);
+    }
+    /* Sem fonte, ao menos o numero do primeiro codigo aparece em neon. */
+    if (!font_ready && boot_warning_count) {
+        seg_digit(120, 292, 26, 44, boot_warnings[0].code / 10, 0xff8fa8ff);
+        seg_digit(154, 292, 26, 44, boot_warnings[0].code % 10, 0xff8fa8ff);
+    }
+    label(104, 446, 14, MUTED, "Detalhes: /dev_hdd0/game/BOLD00001/USRDIR/boot.log");
+    label_center(424, 472, 16, CYAN, fatal
+                 ? "Círculo ou Start  Voltar ao XMB"
+                 : "X  Continuar para o menu    Círculo ou Start  Voltar ao XMB");
+    ++boot_anim_frame;
+    tiny3d_Flip();
+}
+
+/* Mostra os avisos coletados. X continua, Circulo/Start sai. Sem controle,
+   mostra por alguns segundos e continua (o botao PS segue valendo). */
+static bool boot_error_screen(bool fatal)
+{
+    if (!boot_warning_count) return true;
+    bool released = false;
+    for (unsigned frame_count = 0;; ++frame_count) {
+        draw_error_screen(fatal);
+        const int action = boot_poll();
+        if (action == 1) { boot_abort = true; return false; }
+        if (!action) released = true;
+        if (released && action == 2 && !fatal) return true;
+        if (!pad_ready && frame_count > 240 && !fatal) return true;
+    }
+}
+
 
 static void wrap(int x, int y, int size, unsigned columns, const char *value)
 {
@@ -533,7 +856,7 @@ static void nav(void)
         snprintf(storage, sizeof storage, "%s livres no PS3", size);
     } else snprintf(storage, sizeof storage, "Armazenamento indisponível");
     label(404, 67, 16, loaded_storage && free_bytes < 1073741824 ? WARNING : CYAN, storage);
-    label(744, 69, 13, LAVENDER, "0.4.2");
+    label(744, 69, 13, LAVENDER, "0.4.3");
 }
 
 static bool busy(Transfer state);
@@ -1233,23 +1556,34 @@ static void system_callback(uint64_t status, uint64_t param, void *context)
 
 int main(void)
 {
-    /* Etapa 0: video. Primeira tela antes de qualquer leitura de disco,
-       catalogo ou rede: so Clear + Flip, que ja funcionavam na 0.4.1. */
+    /* Etapa 0: video. Primeira tela (0%) antes de qualquer leitura de
+       catalogo ou rede. Se o video falhar nao ha como desenhar a tela de
+       erro: registra BOL-BOOT-01 no log, se possivel, e sai com codigo 1. */
     bool first_run = false;
     bool startup_complete = false;
     FILE *welcome = NULL;
     const int video = tiny3d_Init(1024 * 1024);
-    if (video < 0) return 1;
-    tiny3d_Clear(boot_tints[0], TINY3D_CLEAR_ALL);
-    tiny3d_Flip();
-
+    if (video < 0) {
+        FILE *log = fopen(APP_DATA "/boot.log", "wb");
+        if (log) {
+            fprintf(log, "PS3 BOLADAO 0.4.3-preview boot\n");
+            fprintf(log, "erro BOL-BOOT-01 etapa 0: tiny3d_Init=%d\n", video);
+            fflush(log);
+            fsync(fileno(log));
+            fclose(log);
+        }
+        return 1;
+    }
     boot_log_file = fopen(APP_DATA "/boot.log", "wb");
-    boot_log("PS3 BOLADAO 0.4.2-preview boot");
+    boot_log("PS3 BOLADAO 0.4.3-preview boot");
     boot_log("etapa 0 video: tiny3d_Init=%d", video);
-    /* Se o log nao abrir, o app continua: os marcadores visuais valem. */
+    /* Se o log nao abrir, o app continua: a tela de loading vale. */
+    if (!boot_progress_to(0, 0, 1, "Ligando o vídeo")) goto shutdown;
+    if (!boot_progress_to(0, 1, 1, "Vídeo pronto")) goto shutdown;
 
-    /* Etapa 1: fonte. A textura da fonte usa 229504 bytes; 512 KiB basta. */
-    boot_screen(1);
+    /* Etapa 1: fonte. A textura da fonte usa 229504 bytes; 512 KiB basta.
+       A porcentagem e desenhada em digitos neon, sem depender da fonte. */
+    if (!boot_progress_to(1, 0, 1, "Preparando fonte e capas")) goto shutdown;
     boot_log("etapa 1 fonte: inicio");
     unsigned char *texture = tiny3d_AllocTexture(512 * 1024);
     if (texture) {
@@ -1262,61 +1596,115 @@ int main(void)
         boot_log("etapa 1 fonte: ok, textura usada=%ld bytes",
                  (long)(next - texture));
     } else {
-        boot_log("etapa 1 fonte: AllocTexture falhou; seguindo sem texto");
+        boot_warn(BOL_BOOT_FONT, 1, "Fonte indisponível",
+                  "A memória de vídeo da fonte não foi alocada. Os textos "
+                  "podem não aparecer; a porcentagem e a barra funcionam.");
     }
     cover_memory = tiny3d_AllocTexture(3 * COVER_BYTES);
     boot_log("etapa 1 capas: %s", cover_memory ? "ok" : "sem memoria RSX");
+    if (!cover_memory)
+        boot_warn(BOL_BOOT_COVERS, 1, "Capas indisponíveis",
+                  "A memória de vídeo das capas não foi alocada. Os jogos "
+                  "aparecem sem capa nesta sessão.");
+    if (!boot_progress_to(1, 1, 1, font_ready ? "Fonte pronta" : "Seguindo sem fonte"))
+        goto shutdown;
 
     /* Etapa 2: controle e callback do sistema (slot 0; o tiny3d usa o 3). */
-    boot_screen(2);
+    if (!boot_progress_to(2, 0, 1, "Preparando o controle")) goto shutdown;
     boot_log("etapa 2 controle: inicio");
     const int pad = ioPadInit(7);
     pad_ready = pad == 0;
     const int callback = cellSysutilRegisterCallback(0, system_callback, NULL);
     callback_ready = callback == 0;
     boot_log("etapa 2 controle: ioPadInit=%d callback=%d", pad, callback);
-    if (!pad_ready)
+    if (!pad_ready) {
         snprintf(notice, sizeof notice, "Controle indisponivel. Use o botao PS para sair.");
+        boot_warn(BOL_BOOT_PAD, 2, "Controle indisponível",
+                  "O controle não respondeu na abertura. Confira a conexão "
+                  "dele; o botão PS volta ao XMB.");
+    }
+    if (!callback_ready)
+        boot_warn(BOL_BOOT_CALLBACK, 2, "Botão PS sem confirmação",
+                  "O aviso de saída do sistema não foi registrado. Use "
+                  "Start ou Círculo dentro do app para voltar ao XMB.");
+    if (!boot_progress_to(2, 1, 1, pad_ready ? "Controle pronto" : "Sem controle"))
+        goto shutdown;
 
-    /* Etapas 3 a 6: leitura local em etapas limitadas, na thread principal,
-       com marcador visivel e log antes de cada uma. Sem thread de startup:
-       se algo travar, a cor/blocos da tela e a ultima linha do boot.log
+    /* Etapas 3 a 6: leitura local limitada, na thread principal, com a
+       porcentagem avancando so pelo trabalho ja feito. Sem thread de
+       startup: se algo travar, a tela e a ultima linha do boot.log
        identificam a etapa. Start/Circulo/PS sai entre etapas. */
-    boot_screen(3);
+    if (!boot_progress_to(3, 0, 1, "Procurando jogos no console")) goto shutdown;
     boot_log("etapa 3 instalados: inicio");
     refresh_installed();
     boot_log("etapa 3 instalados: %u titulos, leitura %s", installed_count,
              installed_readable ? "ok" : "indisponivel");
-    if (boot_exit_requested()) goto shutdown;
+    if (!installed_readable)
+        boot_warn(BOL_BOOT_INSTALLED, 3, "Jogos instalados ilegíveis",
+                  "Não foi possível ler a lista de jogos instalados. "
+                  "Nada foi alterado; o menu abre sem essa lista.");
+    {
+        char detail[64];
+        snprintf(detail, sizeof detail, "%u título(s) instalado(s)", installed_count);
+        if (!boot_progress_to(3, 1, 1, detail)) goto shutdown;
+    }
 
-    boot_screen(4);
+    if (!boot_progress_to(4, 0, SOURCE_COUNT - 1, "Lendo cópias locais"))
+        goto shutdown;
     boot_log("etapa 4 bibliotecas: inicio");
     load_library_sources();
     boot_log("etapa 4 bibliotecas: ok");
     if (boot_exit_requested()) goto shutdown;
+    if (!boot_progress_to(4, SOURCE_COUNT - 1, SOURCE_COUNT - 1,
+                          "Bibliotecas prontas"))
+        goto shutdown;
 
-    boot_screen(5);
+    if (!boot_progress_to(5, 0, 1, "Lendo o catálogo local do PKGi"))
+        goto shutdown;
     boot_log("etapa 5 pkgi: inicio");
     load_pkgi();
     boot_log("etapa 5 pkgi: ok");
-    if (boot_exit_requested()) goto shutdown;
+    {
+        char detail[80];
+        if (pkgi_count)
+            snprintf(detail, sizeof detail, "%u jogo(s) no catálogo PKGi%s",
+                     pkgi_count, pkgi_truncated ? " (limite atingido)" : "");
+        else
+            snprintf(detail, sizeof detail, "%s", pkgi_present
+                     ? "Catálogo PKGi vazio" : "PKGi não encontrado (opcional)");
+        if (!boot_progress_to(5, 1, 1, detail)) goto shutdown;
+    }
 
-    boot_screen(6);
+    if (!boot_progress_to(6, 0, 1, "Lendo favoritos e fila")) goto shutdown;
     boot_log("etapa 6 favoritos e fila: inicio");
     favorites_io(false);
     queue_load();
     boot_log("etapa 6 favoritos e fila: %u na fila", pending_count);
     startup_complete = true;
+    {
+        char detail[64];
+        snprintf(detail, sizeof detail, "%u download(s) na fila", pending_count);
+        if (!boot_progress_to(6, 1, 1, detail)) goto shutdown;
+    }
 
     /* Etapa 7: menu. Abre mesmo sem rede, sem catalogo ou sem PKGi. */
+    if (!boot_progress_to(7, 0, 1, "Conferindo o armazenamento")) goto shutdown;
     tab = pkgi_count ? PKGI : HOME;
     welcome = fopen(APP_DATA "/welcome", "rb");
     first_run = welcome == NULL;
     if (welcome) fclose(welcome);
     if (first_run) tab = HELP;
-    boot_screen(7);
-    boot_log("etapa 7 menu: aba=%u primeira_execucao=%d", tab, first_run);
-    if (boot_exit_requested()) goto shutdown;
+    loaded_storage = storage_free(&free_bytes);
+    if (!loaded_storage)
+        boot_warn(BOL_BOOT_STORAGE, 7, "Armazenamento não identificado",
+                  "Não foi possível medir o espaço livre do disco interno. "
+                  "Downloads conferem o espaço de novo antes de começar.");
+    boot_log("etapa 7 menu: aba=%u primeira_execucao=%d avisos=%u", tab,
+             first_run, boot_warning_count);
+    if (!boot_progress_to(7, 1, 1, "Tudo pronto")) goto shutdown;
+    if (!boot_hold_100()) goto shutdown;
+    if (boot_warning_count && !boot_error_screen(false)) goto shutdown;
+    boot_log("abertura concluida: 100%%, avisos=%u", boot_warning_count);
 
     unsigned last_primary = 0, last_buttons = 0;
     while (!quit) {

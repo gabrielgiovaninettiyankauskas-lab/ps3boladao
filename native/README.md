@@ -1,21 +1,23 @@
-# PS3 Boladão 0.4.2 · Prévia nativa
+# PS3 Boladão 0.4.3 · Prévia nativa
 
-## Abertura em etapas (0.4.2)
+## Tela de carregamento e erro (0.4.3)
 
-A 0.4.1 mostrou tela azul sem menu no PS3 físico. A 0.4.2 abre em 8 etapas na thread principal, sem thread de startup. Cada etapa muda a cor de fundo, acende um bloco a mais e grava uma linha sincronizada em `/dev_hdd0/game/BOLD00001/USRDIR/boot.log`, somente na pasta do próprio app.
+A 0.4.1 mostrou tela azul sem menu no PS3 físico; a 0.4.2 refez a abertura em 8 etapas diagnosticáveis. A 0.4.3 mantém essas etapas na thread principal, sem thread de startup, e as apresenta na tela de carregamento futurista do Boladão: porcentagem grande em dígitos neon (independente da fonte), barra com gradiente e marcas de etapa, nome da etapa e detalhe real (contagens). A porcentagem é honesta: cada etapa ocupa uma faixa fixa da barra e o número só avança pelo trabalho já feito. X pula a animação; Start ou Círculo volta ao XMB durante a abertura e no menu; o botão PS continua valendo.
 
-| Etapa | Cor de fundo | O que faz |
+Avisos não fatais da abertura são coletados e mostrados numa tela de erro futurista ao chegar em 100%, com código `BOL-BOOT-NN`, etapa e explicação; X continua para o menu. Tudo também vai para `/dev_hdd0/game/BOLD00001/USRDIR/boot.log`, somente na pasta do próprio app. PKGi ausente é opcional e não vira erro. Se o vídeo falhar (`BOL-BOOT-01`), não há como desenhar: o erro vai para o log e o app sai com código 1.
+
+| Etapa | Porcentagem | O que faz |
 | --- | --- | --- |
-| 0 | azul-arroxeado | vídeo (primeira tela, antes de qualquer leitura) |
-| 1 | azul-marinho | fonte e capas |
-| 2 | verde-escuro | controle e callback do sistema |
-| 3 | marrom | jogos instalados |
-| 4 | roxo-escuro | bibliotecas locais |
-| 5 | vinho | jogos do PKGi |
-| 6 | petróleo | favoritos e fila |
-| 7 | azul-noite | menu |
+| 0 | 0–8% | vídeo (primeira tela, antes de qualquer leitura) |
+| 1 | 8–16% | fonte e capas |
+| 2 | 16–24% | controle e callback do sistema |
+| 3 | 24–38% | jogos instalados |
+| 4 | 38–62% | bibliotecas locais (sub-progresso por fonte) |
+| 5 | 62–84% | catálogo PKGi |
+| 6 | 84–93% | favoritos e fila |
+| 7 | 93–100% | armazenamento e menu |
 
-Se travar, fotografe a tela: a cor e os blocos acesos dizem a etapa. Start ou Círculo volta ao XMB durante a abertura e no menu; o botão PS continua valendo. O menu abre mesmo sem rede, sem catálogo, com catálogo corrompido ou sem PKGi. Rollback: reinstale o PKG da 0.4.1 por cima; os dados privados do app ficam na mesma pasta `BOLD00001`.
+Se travar, fotografe a tela: a porcentagem, a etapa e os blocos acesos dizem onde parou. O menu abre mesmo sem rede, sem catálogo, com catálogo corrompido ou sem PKGi. Rollback: reinstale o PKG da 0.4.2 por cima; os dados privados do app ficam na mesma pasta `BOLD00001`.
 
 ## Homologação em console
 
