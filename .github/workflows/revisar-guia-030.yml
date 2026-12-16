@@ -1,0 +1,44 @@
+name: Revisar o guia da prévia 0.3.0
+on:
+  push:
+    branches: [homologacao-030]
+    paths: ['.github/workflows/revisar-guia-030.yml']
+permissions:
+  contents: write
+concurrency: homologacao-030
+jobs:
+  documentos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Atualizar o ZIP com o instalador publicado
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+          import json
+
+          release = json.loads(Path('site/release.json').read_text())
+          directory = Path('site/assets/downloads')
+          pkg = directory / release['pkg']
+          binary = pkg.read_bytes()
+          assert release['tag'] == 'v0.3.0-preview'
+          assert sha256(binary).hexdigest() == release['sha256']
+          archive = directory / release['zip']
+          with ZipFile(archive, 'w', ZIP_DEFLATED) as zipped:
+              zipped.writestr(pkg.name, binary)
+              zipped.writestr(pkg.with_suffix('.sha256').name, f"{release['sha256']}  {pkg.name}\n")
+              zipped.write('README.md')
+              zipped.write('CHANGELOG.md')
+              zipped.write('native/README.md', 'GUIA_PS3.md')
+          with ZipFile(archive) as zipped:
+              assert zipped.testzip() is None and zipped.read(pkg.name) == binary
+          PY
+          git add site/assets/downloads/PS3_BOLADAO_0_3_0_preview.zip
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Inclui o guia de homologação no ZIP sem alterar o PKG'
+          git push origin HEAD:refs/heads/homologacao-030
+          gh release upload v0.3.0-preview site/assets/downloads/PS3_BOLADAO_0_3_0_preview.zip --clobber
