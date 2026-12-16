@@ -27,3 +27,7 @@
 - Catálogo inicial, pesquisa, favoritos, fila interna, downloads HTTPS no console, inventário e limpeza de arquivos parciais.
 - Site e guia de instalação em português, página 404, metadados de compartilhamento e configuração Netlify.
 - Homologação física de HEN, CFW e XMB pendente.
+ 
+## Catálogo web comercial
+
+- Adiciona fichas informativas de títulos de PS3 a partir do Wikidata e mantém as bibliotecas de homebrew.

@@ -31,3 +31,8 @@ O projeto não precisa de segredos para publicar o site. A Netlify acompanha a b
 ## Créditos
 
 PS3DK, PSL1GHT, Tiny3D e libfont3d fornecem as ferramentas e o runtime homebrew. Pillow e Aileron Regular foram usados para rasterizar a tipografia e o ícone do app. Cada item do catálogo aponta para a respectiva página de publicação. O projeto é independente da Sony.
+## Catálogo comercial de PS3
+
+A página `/comercial.html` e o arquivo `/bibliotecas/comercial.json` usam os nomes e identificadores do relatório de plataforma do Wikidata (CC0). São fichas informativas. As bibliotecas de homebrew continuam oferecendo os links verificados dos autores.
+
+Para atualizar o snapshot, execute `python3 scripts/import-wikidata.py` e, em seguida, `npm test` e `npm run build`. A ação Atualizar catálogo comercial pode executar esse processo na branch `catalogo-comercial` para revisão antes da publicação. A compilação de produção usa o snapshot versionado.

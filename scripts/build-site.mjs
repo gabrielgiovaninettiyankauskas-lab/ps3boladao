@@ -2,6 +2,7 @@ import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { libraries } from './catalog.mjs';
+import { publishCommercial } from './comercial.mjs';
 
 const repo = 'https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao';
 const canonical = 'https://ps3boladao.netlify.app';
@@ -66,6 +67,7 @@ export async function build(output, env = process.env) {
   const {items} = JSON.parse(await readFile(new URL('../native/catalogo-inicial.json', import.meta.url), 'utf8'));
   const groups = libraries(items);
   await mkdir(new URL('bibliotecas/', output), {recursive:true});
+  const commercial = await publishCommercial(source, output, stylePath);
   for (const group of groups) {
     const catalog = group.items.map(item => ({
       ...item, cover_url: null, availability: 'source-verified',
@@ -90,6 +92,7 @@ export async function build(output, env = process.env) {
     .replace('__CATALOG_SCRIPT__', () => search)
     .replace('__CATALOG_CARDS__', await catalogCards(groups))
     .replace('__LIBRARY_LINKS__', libraryLinks).replace('__LIBRARY_OPTIONS__', options)
+    .replace('__COMMERCIAL_LINK__', commercial)
     .replaceAll('__STYLESHEET__', '/' + stylePath)
     .replaceAll('__REPO__', repo).replace('__DOWNLOAD__', download).replace('__CHECKSUM__', checksum));
   const notFound = await readFile(new URL('404.html', source), 'utf8');

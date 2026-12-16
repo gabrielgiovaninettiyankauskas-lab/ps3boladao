@@ -1,0 +1,28 @@
+name: Atualizar catálogo comercial
+on:
+  push:
+    branches: [catalogo-comercial]
+    paths: ['.github/workflows/catalogo-comercial.yml', 'scripts/import-wikidata.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: catalogo-comercial
+jobs:
+  catalogo:
+    if: github.ref == 'refs/heads/catalogo-comercial'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: python3 scripts/import-wikidata.py
+      - run: npm test
+      - run: npm run build
+      - name: Guardar snapshot validado
+        run: |
+          git add site/catalogo-comercial.json
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Atualiza metadados de PS3 do Wikidata'
+          git push origin HEAD:refs/heads/catalogo-comercial
