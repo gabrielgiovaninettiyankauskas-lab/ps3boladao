@@ -5,6 +5,20 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { build } from './build-site.mjs';
+import { libraries, normalize } from './catalog.mjs';
+
+test('agrupamento e deduplicação do catálogo em quatro escalas', () => {
+  for (const size of [100, 1000, 5000, 10000]) {
+    const rows = Array.from({length:size}, (_, i) => ({
+      title_id: ('PS' + i).padEnd(9, 'X'), name: 'Título ' + i,
+      source_url: 'https://ps3.world/homebrew-games',
+      download_url: 'https://dl.ps3.world/homebrewgames/x.pkg',
+    }));
+    assert.equal(libraries([...rows, rows[0]])[0].count, size);
+  }
+  assert.equal(normalize('AÇÃO'), 'acao');
+  assert.throws(() => libraries([{source_url:'https://ps3.world/',download_url:'https://example.com/x.pkg'}]));
+});
 
 test('site, links internos, recursos, SEO, 404 e robots', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ps3boladao-'));
@@ -36,7 +50,12 @@ test('site, links internos, recursos, SEO, 404 e robots', async () => {
       assert.ok(html.includes(release.sha256));
     }
     assert.doesNotMatch(html, /__[A-Z]+__/);
-    assert.doesNotMatch(html, /<script(?! type="application\/ld\+json")/);
+    assert.doesNotMatch(html, /<script(?! type="application\/ld\+json"| src="\/assets\/bibliotecas\.js" defer)/);
+    for (const [, path] of html.matchAll(/href="\/(bibliotecas\/[a-z-]+\.json)"/g)) {
+      const library = JSON.parse(await readFile(new URL(path, output), 'utf8'));
+      assert.equal(library.schema, 1);
+      assert.ok(library.items.length);
+    }
     const schema = html.match(/<script type="application\/ld\+json">(.+)<\/script>/)[1];
     assert.equal(JSON.parse(schema).operatingSystem, 'PlayStation 3');
     const notFound = await readFile(new URL('404.html', output), 'utf8');

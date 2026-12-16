@@ -1,6 +1,7 @@
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
+import { libraries } from './catalog.mjs';
 
 const repo = 'https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao';
 const canonical = 'https://ps3boladao.netlify.app';
@@ -8,9 +9,8 @@ const source = new URL('../site/', import.meta.url);
 const escapeHtml = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
   .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
-async function catalogCards() {
-  const {items} = JSON.parse(await readFile(new URL('../native/catalogo-inicial.json', import.meta.url), 'utf8'));
-  return (await Promise.all(items.map(async item => {
+async function catalogCards(groups) {
+  return (await Promise.all(groups.flatMap(group => group.items.map(async item => {
     const id = item.title_id;
     const artwork = typeof id === 'string' && /^[A-Z0-9]{9}$/.test(id)
       ? `assets/catalogo/${id}.png` : null;
@@ -20,8 +20,8 @@ async function catalogCards() {
     const display = available
       ? `<img src="/${artwork}" width="320" height="176" loading="lazy" alt="">`
       : '<p>Imagem ainda indisponível.</p>';
-    return `<article>${display}<h3>${name}</h3><a href="${escapeHtml(item.source_url)}">Ver página de origem</a></article>`;
-  }))).join('\n');
+    return `<article data-library="${group.id}">${display}<h3>${name}</h3><a href="${escapeHtml(item.source_url)}">Ver página de origem</a></article>`;
+  })))).join('\n');
 }
 
 function productionOrigin(environment) {
@@ -58,10 +58,28 @@ export async function build(output, env = process.env) {
     filter: file => !file.endsWith('site.css'),
   });
   await writeFile(new URL(stylePath, output), stylesheet);
+  const {items} = JSON.parse(await readFile(new URL('../native/catalogo-inicial.json', import.meta.url), 'utf8'));
+  const groups = libraries(items);
+  await mkdir(new URL('bibliotecas/', output), {recursive:true});
+  for (const group of groups) {
+    const catalog = group.items.map(item => ({
+      ...item, cover_url: null, availability: 'source-verified',
+    }));
+    for (const item of catalog) {
+      const artwork = `assets/catalogo/${item.title_id}.png`;
+      item.cover_url = await readFile(new URL(artwork, source)).then(
+        () => `${origin}/${artwork}`, error => { if (error.code === 'ENOENT') return null; throw error; });
+    }
+    await writeFile(new URL(`bibliotecas/${group.id}.json`, output),
+      JSON.stringify({schema: 1, library: group.name, items: catalog}) + '\n');
+  }
+  const libraryLinks = groups.map(group => `<li><strong>${group.name}</strong> · ${group.games} jogos · ${group.count} conteúdos · <a href="/bibliotecas/${group.id}.json" download>Baixar biblioteca</a></li>`).join('\n');
+  const options = groups.map(group => `<option value="${group.id}">${group.name}</option>`).join('');
   const page = await readFile(new URL('index.html', source), 'utf8');
   await writeFile(new URL('index.html', output), page.replaceAll('__ORIGIN__', origin)
     .replaceAll('__VERSION__', release.version)
-    .replace('__CATALOG_CARDS__', await catalogCards())
+    .replace('__CATALOG_CARDS__', await catalogCards(groups))
+    .replace('__LIBRARY_LINKS__', libraryLinks).replace('__LIBRARY_OPTIONS__', options)
     .replaceAll('__STYLESHEET__', '/' + stylePath)
     .replaceAll('__REPO__', repo).replace('__DOWNLOAD__', download).replace('__CHECKSUM__', checksum));
   const notFound = await readFile(new URL('404.html', source), 'utf8');

@@ -54,7 +54,22 @@
         <article><span class="feature-icon" aria-hidden="true">↓</span><h3>Downloads</h3><p>Acompanhe os bytes recebidos, a porcentagem conhecida, a velocidade e o tempo restante estimado.</p></article>
         <article><span class="feature-icon" aria-hidden="true">◧</span><h3>Espaço livre</h3><p>Consulte o armazenamento interno, veja os títulos detectados e remova arquivos parciais com confirmação.</p></article>
       </div>
-      <div class="gallery" id="galeria"><h3>Jogos do catálogo</h3><p>Imagens originais do menu PS3, extraídas dos pacotes dos autores.</p><div class="grid catalog-cards">__CATALOG_CARDS__</div></div>
+      <div class="gallery" id="bibliotecas">
+        <h3>Bibliotecas</h3>
+        <p>Os arquivos JSON contêm a lista e os metadados. A importação desses arquivos pelo app ainda está em desenvolvimento.</p>
+        <ul>__LIBRARY_LINKS__</ul>
+        <h3>Jogos do catálogo</h3>
+        <p>Imagens originais do menu PS3, extraídas dos pacotes dos autores.</p>
+        <div id="catalogo-controles" hidden>
+          <label for="buscar-jogo">Pesquisar por nome</label> <input id="buscar-jogo" type="search">
+          <label for="filtrar-biblioteca">Biblioteca</label> <select id="filtrar-biblioteca"><option value="">Todas</option>__LIBRARY_OPTIONS__</select>
+          <p id="catalogo-resultado" aria-live="polite"></p>
+          <button id="catalogo-anterior" type="button">Anterior</button>
+          <button id="catalogo-proxima" type="button">Próxima</button>
+        </div>
+        <div class="grid catalog-cards">__CATALOG_CARDS__</div>
+        <script src="/assets/bibliotecas.js" defer></script>
+      </div>
     </section>
     <section id="download" class="section shell">
       <div class="release">

@@ -34,9 +34,18 @@ static const uint32_t palette[] = {0x9153f8ff, 0x087f90ff, 0x5456d9ff};
 typedef enum { HOME, LIBRARY, SEARCH, FAVORITES, DOWNLOADS, INSTALLED, STORAGE,
                CLEANUP, SOURCES, HELP, DIAG, PAGE_COUNT } Page;
 static const char *tabs[] = {
-    "Início", "Biblioteca", "Pesquisar", "Favoritos", "Downloads", "Meus jogos",
-    "Armazenamento", "Limpeza", "Bibliotecas", "Tutorial", "Diagnóstico"
+    "Início", "Todos os jogos", "Pesquisar", "Favoritos", "Downloads", "Meus jogos",
+    "Armazenamento", "Limpeza", "Bibliotecas", "Tutorial", "Meu PS3"
 };
+static const char *library_names[] = {"Todos os jogos", "Brewology", "PS3 World"};
+static unsigned library_filter;
+
+static unsigned game_library(const Game *game)
+{
+    if (strstr(game->source, "https://store.brewology.com/") == game->source) return 1;
+    if (strstr(game->source, "https://ps3.world/") == game->source) return 2;
+    return 0;
+}
 typedef struct { char id[10], title[96], version[12]; } Installed;
 static Installed installed[LIST_LIMIT];
 static unsigned installed_count, selection, tab, previous_tab;
@@ -201,6 +210,8 @@ static unsigned game_list(unsigned *indices)
 {
     unsigned count = 0;
     for (unsigned i = 0; i < GAME_COUNT; ++i) {
+        if (tab == LIBRARY && library_filter && game_library(&catalog[i]) != library_filter)
+            continue;
         if (tab == FAVORITES && !favorites[i]) continue;
         if (tab == SEARCH && *search) {
             size_t length = strlen(search);
@@ -234,7 +245,7 @@ static void nav(void)
         snprintf(storage, sizeof storage, "%s livres no PS3", size);
     } else snprintf(storage, sizeof storage, "Armazenamento indisponível");
     label(404, 67, 16, loaded_storage && free_bytes < 1073741824 ? WARNING : CYAN, storage);
-    label(744, 69, 13, LAVENDER, "0.1.1");
+    label(744, 69, 13, LAVENDER, "0.1.2");
 }
 
 static bool busy(Transfer state);
@@ -266,10 +277,10 @@ static void details(void)
     if (*game->notice) wrap(282, 279, 15, 52, game->notice);
     else label(282, 279, 16, MUTED, "Tamanho consultado antes de gravar o PKG.");
     const uint64_t bytes = package_bytes(game, false);
-    if (game_installed(game)) label(282, 337, 18, CYAN, "Instalado. Abra o jogo no menu do PS3.");
+    if (game_installed(game)) label(282, 337, 18, CYAN, "Instalado | X: Voltar ao menu do PS3");
     else if (bytes) {
         format_size(size, sizeof size, bytes);
-        snprintf(line, sizeof line, "PKG salvo (%s). Instale pelo XMB.", size);
+        snprintf(line, sizeof line, "PKG salvo (%s) | X: Voltar ao XMB", size);
         label(282, 337, 18, CYAN, line);
     } else if (busy(transfer_snapshot())) {
         bool queued = active_game == selected_game;
@@ -375,6 +386,11 @@ static void content(Transfer state)
             snprintf(line, sizeof line, "Busca: [%s]   Letra: %c", search, alphabet[letter]);
             label(42, 116, 18, CYAN, line);
             label(42, 141, 14, MUTED, "Cima/Baixo: letra   Quadrado: inserir   Triângulo: apagar");
+        } else if (tab == LIBRARY) {
+            char title[92];
+            snprintf(title, sizeof title, "%s | %u conteúdos | Página %u/%u",
+                     library_names[library_filter], count, count ? selection / 3 + 1 : 0, (count + 2) / 3);
+            label(42, 121, 18, WHITE, title);
         } else label(42, 121, 18, WHITE, tab == FAVORITES ? "Seus favoritos" : "Jogos independentes");
         if (!count) label(42, 182, 19, MUTED, "Nenhum jogo encontrado.");
         const unsigned first = selection / 3 * 3;
@@ -421,9 +437,18 @@ static void content(Transfer state)
         return;
     }
     if (tab == SOURCES) {
-        label(42, 133, 22, WHITE, "Brewology  /  PS3 World");
-        for (unsigned i = 0; i < GAME_COUNT && i < 5; ++i)
-            label(42, 184 + 32 * (int)i, 15, MUTED, catalog[i].source);
+        label(42, 122, 18, WHITE, "Catálogo incluído no aplicativo");
+        for (unsigned i = 0; i < sizeof library_names / sizeof library_names[0]; ++i) {
+            unsigned count = 0;
+            for (unsigned j = 0; j < GAME_COUNT; ++j)
+                if (!i || game_library(&catalog[j]) == i) ++count;
+            char row[80];
+            snprintf(row, sizeof row, "%s  |  %u conteúdos", library_names[i], count);
+            int y = 157 + 52 * (int)i;
+            panel(42, y, 765, 44, i == selection ? 0x30466aff : PANEL, PANEL);
+            label(54, y + 8, 18, i == selection ? CYAN : WHITE, row);
+        }
+        label(42, 330, 16, CYAN, "X  Abrir biblioteca");
         return;
     }
     if (tab == HELP) {
@@ -440,6 +465,7 @@ static void content(Transfer state)
         return;
     }
     label(42, 131, 21, WHITE, "Diagnóstico local");
+    label(42, 156, 15, MUTED, "Modelo, firmware e HEN/CFW: não identificados.");
     label(42, 180, 17, loaded_storage ? CYAN : WARNING,
           loaded_storage ? "Disco interno acessível" : "BOL-010  Disco interno indisponível");
     label(42, 222, 16, MUTED, "Teste de rede disponível ao baixar um título.");
@@ -455,6 +481,7 @@ static void change_page(unsigned page)
     previous_tab = tab;
     tab = page;
     selection = 0;
+    if (page == LIBRARY) library_filter = 0;
     selected_game = -1;
     *notice = 0;
     if (page == INSTALLED) refresh_installed();
@@ -503,6 +530,11 @@ static void on_input(unsigned primary, unsigned buttons)
     }
     if (selected_game >= 0) {
         const Game *game = &catalog[selected_game];
+        if ((buttons & PAD_CTRL_CROSS) && (game_installed(game) || package_bytes(game, false))) {
+            if (busy(state)) snprintf(notice, sizeof notice, "Conclua o download atual antes de voltar ao XMB.");
+            else exit_confirm = true;
+            return;
+        }
         if (buttons & PAD_CTRL_TRIANGLE) {
             favorites[selected_game] = !favorites[selected_game];
             favorites_io(true);
@@ -525,7 +557,16 @@ static void on_input(unsigned primary, unsigned buttons)
         }
         return;
     }
-    if (tab <= FAVORITES) {
+    if (tab == SOURCES) {
+        if ((primary & PAD_CTRL_UP) && selection) --selection;
+        if ((primary & PAD_CTRL_DOWN) && selection + 1 < sizeof library_names / sizeof library_names[0])
+            ++selection;
+        if (buttons & PAD_CTRL_CROSS) {
+            unsigned chosen = selection;
+            change_page(LIBRARY);
+            library_filter = chosen;
+        }
+    } else if (tab <= FAVORITES) {
         unsigned indices[GAME_COUNT];
         if (tab == SEARCH) {
             size_t length = strlen(search);

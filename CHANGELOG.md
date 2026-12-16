@@ -1,5 +1,12 @@
 # Histórico
 
+## 0.1.2-preview
+
+- O site permite pesquisar por nome, filtrar por biblioteca e baixar as listas JSON de Brewology e PS3 World. Os arquivos contêm metadados e links para os pacotes dos autores.
+- No PS3 Boladão, a aba Bibliotecas filtra o catálogo incluído no instalador e mostra a quantidade de conteúdos por origem. A tela Meu PS3 informa o espaço livre e sinaliza os dados do sistema que ainda não identifica.
+- O botão X retorna ao menu do PS3 após confirmação quando um pacote foi baixado ou um jogo foi identificado como instalado.
+- A importação remota no console, as capas dentro do app e a identificação de HEN/CFW continuam pendentes.
+
 ## 0.1.1-preview
 
 - Verifica a estrutura, o tamanho e o identificador do título antes de aceitar um PKG do catálogo. Um arquivo truncado no disco deixa de ser exibido como concluído.
