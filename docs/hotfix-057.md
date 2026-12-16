@@ -1,0 +1,3 @@
+# 0.5.7 — correção BOL-017
+
+Leitura de tamanho de PKG muda de stat da libc para cellFsStat (64 bits). A causa física ainda precisa ser confirmada. Preserva arquivos completos e parciais, distingue falha local BOL-025 de cabeçalho de rede inválido, revalida arquivo após salvar e evita recomeçar automaticamente após falha local. Teste de cabeçalho sintético de 9 GiB. ETA usa formato de 32 bits explícito com limite. Não altera licenciamento, salva jogos ou firmware. Instale por cima da versão anterior, nunca desinstale para preservar downloads. A instalação dos pacotes continua pelo XMB. Homologação física pendente.
