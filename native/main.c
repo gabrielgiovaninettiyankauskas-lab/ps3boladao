@@ -685,7 +685,7 @@ static void boot_header(void)
 {
     label_center(424, 58, 46, WHITE, "PS3 BOLADÃO");
     label_center(424, 112, 17, MUTED, "Seu PS3. Um novo nível.");
-    label(758, 34, 13, MUTED, "0.5.6");
+    label(758, 34, 13, MUTED, "0.5.7");
     panel(374, 140, 100, 2, CYAN, CYAN);
 }
 
@@ -1129,7 +1129,7 @@ static void nav(void)
         label(624, 42, 15, cpu_temp >= 75 || rsx_temp >= 75 ? WARNING : MUTED, temps);
     } else
         label(624, 42, 13, MUTED, "CPU/RSX: sem leitura");
-    label(758, 68, 13, MUTED, "0.5.6");
+    label(758, 68, 13, MUTED, "0.5.7");
 }
 
 static bool busy(Transfer state);
@@ -1594,6 +1594,7 @@ static const char *problem(int code)
     case 21: return "O link expirou ou foi removido. Atualize a biblioteca.";
     case 22: return "Já existe um arquivo com esse nome no XMB. Nenhum arquivo foi substituído.";
     case 23: return "O SHA-256 do pacote não confere com a fonte.";
+    case 25: return "PKG local não conferiu. Arquivo preservado; tente preparar novamente.";
     case 24: return "O servidor não retomou este arquivo. Use a limpeza para reiniciar, se desejar.";
     default: return "Confira a biblioteca e tente novamente.";
     }
@@ -1642,9 +1643,10 @@ static void downloads(Transfer state)
             panel(60 + (frame * 2u) % 615u, 284, 75, 16, CYAN, 0x4fa8c9ff);
         }
         label_center(424, 312, 18, CYAN, line);
-        if (state.total > state.received && state.speed)
-            snprintf(line, sizeof line, "%s/s | ~%" PRIu64 " s restantes",
-                     speed, (state.total - state.received) / state.speed);
+        if (state.total > state.received && state.speed &&
+            (state.total - state.received) / state.speed <= 4294967295ULL)
+            snprintf(line, sizeof line, "%s/s | ~%u s restantes",
+                     speed, (unsigned)((state.total - state.received) / state.speed));
         else snprintf(line, sizeof line, "%s/s", speed);
         label_center(424, 338, 16, WHITE, line);
     }
@@ -2838,7 +2840,7 @@ static void on_input(unsigned primary, unsigned buttons)
         } else if (buttons & PAD_CTRL_CROSS) {
             if (active_game < 0) next_download();
             else if (state.state == EXPORTED) exit_confirm = true;
-            else if (state.state == COMPLETE || (state.state == FAILED && package_bytes(&catalog[active_game], false)))
+            else if (state.state == COMPLETE || (state.state == FAILED && (state.code == 25 || package_bytes(&catalog[active_game], false))))
                 transfer_export(&catalog[active_game]);
             else if (state.state == FAILED || state.state == PAUSED) transfer_start(&catalog[active_game]);
         }
@@ -2915,7 +2917,7 @@ int main(void)
     FILE *welcome = NULL;
     const int video = tiny3d_Init(1024 * 1024);
     if (video < 0) return 1;
-    boot_log("PS3 BOLADAO 0.5.6-preview boot (log em buffer)");
+    boot_log("PS3 BOLADAO 0.5.7-preview boot (log em buffer)");
     boot_log("etapa 0 video: tiny3d_Init=%d", video);
     if (!boot_progress_to(0, 0, 1, "Ligando o vídeo")) goto shutdown;
     if (!boot_progress_to(0, 1, 1, "Vídeo pronto")) goto shutdown;
