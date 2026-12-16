@@ -16,7 +16,9 @@ test('site, links internos, recursos, SEO, 404 e robots', async () => {
     assert.equal(new Set(ids).size, ids.length);
     for (const [ , target ] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(ids.includes(target), target);
     for (const [ , asset ] of html.matchAll(/(?:href|src)="\/(assets\/[^"]+)"/g)) await access(new URL(asset, output));
-    const css = await readFile(new URL('assets/site.css', output), 'utf8');
+    const stylesheet = html.match(/href="\/(assets\/site\.[a-f0-9]{12}\.css)"/)?.[1];
+    assert.ok(stylesheet, 'folha de estilos de produção com hash');
+    const css = await readFile(new URL(stylesheet, output), 'utf8');
     assert.match(css, /url\("\/assets\/fundo-ps3\.webp"\)/);
     for (const [ , asset ] of css.matchAll(/url\("\/(assets\/[^"]+)"\)/g)) {
       await access(new URL(asset, output));
@@ -37,7 +39,9 @@ test('site, links internos, recursos, SEO, 404 e robots', async () => {
     assert.doesNotMatch(html, /<script(?! type="application\/ld\+json")/);
     const schema = html.match(/<script type="application\/ld\+json">(.+)<\/script>/)[1];
     assert.equal(JSON.parse(schema).operatingSystem, 'PlayStation 3');
-    assert.match(await readFile(new URL('404.html', output), 'utf8'), /noindex/);
+    const notFound = await readFile(new URL('404.html', output), 'utf8');
+    assert.match(notFound, /noindex/);
+    assert.ok(notFound.includes('/' + stylesheet));
     assert.match(await readFile(new URL('robots.txt', output), 'utf8'), /Sitemap:/);
     assert.match(await readFile(new URL('sitemap.xml', output), 'utf8'), /<loc>https:\/\/ps3boladao\.netlify\.app\//);
     await build(output, {CONTEXT: 'deploy-preview'});

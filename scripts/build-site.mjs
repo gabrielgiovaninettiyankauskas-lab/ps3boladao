@@ -1,4 +1,5 @@
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 const repo = 'https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao';
@@ -30,11 +31,20 @@ export async function build(output, env = process.env) {
     : '<p>O PKG ainda aguarda publicação no GitHub Releases.</p>';
   const checksum = release.public ? `<code>${release.sha256}</code>` : '';
   await mkdir(output, { recursive: true });
-  await cp(new URL('assets/', source), new URL('assets/', output), { recursive: true });
+  const stylesheet = await readFile(new URL('assets/site.css', source), 'utf8');
+  const digest = createHash('sha256').update(stylesheet).digest('hex').slice(0, 12);
+  const stylePath = `assets/site.${digest}.css`;
+  await cp(new URL('assets/', source), new URL('assets/', output), {
+    recursive: true,
+    filter: file => !file.endsWith('site.css'),
+  });
+  await writeFile(new URL(stylePath, output), stylesheet);
   const page = await readFile(new URL('index.html', source), 'utf8');
   await writeFile(new URL('index.html', output), page.replaceAll('__ORIGIN__', origin)
+    .replaceAll('__STYLESHEET__', '/' + stylePath)
     .replaceAll('__REPO__', repo).replace('__DOWNLOAD__', download).replace('__CHECKSUM__', checksum));
-  await cp(new URL('404.html', source), new URL('404.html', output));
+  const notFound = await readFile(new URL('404.html', source), 'utf8');
+  await writeFile(new URL('404.html', output), notFound.replaceAll('__STYLESHEET__', '/' + stylePath));
   await writeFile(new URL('sitemap.xml', output),
     `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${origin}/</loc></url></urlset>\n`);
   const preview = env.CONTEXT && env.CONTEXT !== 'production';
