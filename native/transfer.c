@@ -92,18 +92,17 @@ static bool hash_matches(const Game *game, const char *file)
 
 static uint64_t file_bytes(const Game *game, const char *file, bool partial)
 {
-    struct stat info;
-    if (stat(file, &info) || !S_ISREG(info.st_mode) || info.st_size <= 0) return 0;
+    /* LV2 exposes the full 64-bit length; libc stat may truncate large PKGs. */
+    CellFsStat info;
+    if (cellFsStat(file, &info) != 0 || !S_ISREG(info.st_mode) || !info.st_size) return 0;
     if (partial) return (uint64_t)info.st_size;
     FILE *input = fopen(file, "rb");
     if (!input) return 0;
     unsigned char header[PKG_HEADER_BYTES];
     const size_t count = fread(header, 1, sizeof header, input);
     fclose(input);
-    return pkg_payload_length(header, count) == (uint64_t)info.st_size &&
-        (!game->expected_size || game->expected_size == (uint64_t)info.st_size) &&
-        pkg_matches_title(header, count, game->title_id)
-        ? (uint64_t)info.st_size : 0;
+    return pkg_checked_size(header, count, (uint64_t)info.st_size,
+                            game->expected_size, game->title_id);
 }
 
 uint64_t package_bytes(const Game *game, bool partial)
@@ -255,6 +254,29 @@ static void *download(void *argument)
         path(destination, sizeof destination, game, false);
         if (!installation_slot_free(game)) { value.code = 20; goto done; }
         snprintf(metadata, sizeof metadata, "%s/%s.resume", APP_DOWNLOADS, game->id);
+        /* Never replace an existing completed package on a retry. */
+        const uint64_t saved = file_bytes(game, destination, false);
+        if (saved) {
+            value.received = value.total = saved;
+            value.state = VERIFYING;
+            publish(value);
+            if (!hash_matches(game, destination)) { value.code = 23; goto done; }
+            value.state = COMPLETE;
+            value.code = 0;
+            goto done;
+        }
+        CellFsStat existing_pkg;
+        if (cellFsStat(destination, &existing_pkg) == 0) {
+            value.code = 25;
+            goto done;
+        }
+        /* fopen detects an existing readable file even if metadata lookup fails. */
+        FILE *existing_read = fopen(destination, "rb");
+        if (existing_read) {
+            fclose(existing_read);
+            value.code = 25;
+            goto done;
+        }
         const uint64_t finished = file_bytes(game, temporary, false);
         if (finished) {
             value.received = value.total = finished;
@@ -263,7 +285,15 @@ static void *download(void *argument)
         offset = resumable(game, temporary, metadata, etag, &original_total);
         value.received = offset;
         value.total = original_total;
-        if (!offset && package_bytes(game, true)) { value.code = 24; goto done; }
+        if (!offset) {
+            FILE *existing_partial = fopen(temporary, "rb");
+            if (existing_partial) {
+                fclose(existing_partial);
+                value.code = 24;
+                goto done;
+            }
+            if (package_bytes(game, true)) { value.code = 24; goto done; }
+        }
     } else snprintf(temporary, sizeof temporary, "%s/%s", APP_DATA,
                     cover_request ? "cover.incoming.jpg" : "library.incoming");
     value.code = 1;
@@ -300,7 +330,7 @@ static void *download(void *argument)
         (rc = httpClientSetConnTimeout(client, cover_request ? 2500000 : 8000000)) < 0 ||
         (rc = httpClientSetSendTimeout(client, 8000000)) < 0 ||
         (rc = httpClientSetRecvTimeout(client, cover_request ? 2500000 : 8000000)) < 0 ||
-        (rc = httpClientSetUserAgent(client, "PS3-BOLADAO/0.5.6")) < 0) goto done;
+        (rc = httpClientSetUserAgent(client, "PS3-BOLADAO/0.5.7")) < 0) goto done;
     httpUri uri;
     const char *url = library ? library_url : game->url;
     if ((rc = httpUtilParseUri(&uri, url, NULL, 0, &uri_size)) < 0) goto done;
@@ -467,7 +497,15 @@ verify:
     publish(value);
     if (!hash_matches(game, temporary)) { value.code = 23; goto done; }
     if (atomic_load(&stop)) goto done;
+    if (file_bytes(game, temporary, false) != value.received) {
+        value.code = 25;
+        goto done;
+    }
     if (rename(temporary, destination)) { value.code = 10; goto done; }
+    if (file_bytes(game, destination, false) != value.received) {
+        value.code = 25;
+        goto done;
+    }
     unlink(metadata);
     value.code = 0;
     value.state = COMPLETE;
@@ -502,7 +540,7 @@ static void *export_package(void *argument)
     int destination = -1;
     if (!installation_slot_free(game)) { value.code = 20; goto done; }
     value.total = package_bytes(game, false);
-    if (!value.total) { value.code = 17; goto done; }
+    if (!value.total) { value.code = 25; goto done; }
     if (exported_package(game)) {
         value.received = value.total;
         value.state = EXPORTED;
