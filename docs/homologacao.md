@@ -1,5 +1,7 @@
 # Homologação da prévia 0.1
 
+Na **0.1.1**, os três downloads oficiais do catálogo foram concluídos no navegador do PC. Os três arquivos foram conferidos por cabeçalho, tamanho, identificação e SHA-256. O PKG do aplicativo foi recompilado, extraído e conferido, incluindo o executável PowerPC e o PARAM.SFO 01.01. Testar a transferência da biblioteca nativa, abrir os jogos e verificar HEN/CFW ainda exige o console.
+
 | Verificação | Resultado |
 | --- | --- |
 | Compilação PowerPC64, extração do PKG e SHA-256 | Aprovado no Windows |

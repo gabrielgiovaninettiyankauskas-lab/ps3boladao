@@ -15,7 +15,7 @@ O PKG da versão de teste foi compilado e inspecionado no Windows. Instalação,
 Durante o download, mantenha o app aberto. A limpeza do aplicativo remove arquivos parciais após confirmação. Para desinstalar um jogo já instalado, use o menu Jogo do PS3.
 
 - [Instruções para instalar, usar e compilar](native/README.md)
-- [Pré-release com PKG, ZIP e SHA-256](https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao/releases/tag/v0.1.0-preview)
+- [Pré-release 0.1.1 com PKG, ZIP e SHA-256](https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao/releases/tag/v0.1.1-preview)
 - [Roteiro de teste no console](docs/homologacao.md)
 - [Revisão de segurança](docs/seguranca.md)
 - [Histórico](CHANGELOG.md)
