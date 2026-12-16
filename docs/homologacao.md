@@ -1,24 +1,25 @@
-# Homologação da prévia 0.4.2
+# Homologação da prévia 0.4.3
 
-A 0.4.2 corrige a abertura após a tela azul sem menu da 0.4.1 no PS3 físico. Nenhuma versão foi homologada fisicamente ainda; esta página separa o que foi verificado em host do que exige o console.
+A 0.4.3 adiciona a tela de carregamento futurista com porcentagem real e a tela de erro com código, sobre a abertura em etapas da 0.4.2. Nenhuma versão foi homologada fisicamente ainda; esta página separa o que foi verificado em host do que exige o console.
 
 | Verificação | Resultado |
 | --- | --- |
 | Hashes/tamanhos do PKG/ZIP 0.4.1 contra o diagnóstico | Conferem |
 | Testes de host: PKGi e biblioteca com 100, 1000, 5000 e 10000 registros, ausente e corrompido | Aprovados |
 | Site: build, testes, links e downloads da 0.4.1 | Aprovados |
-| Compilação PPU e inspeção do PKG 0.4.2 (PARAM.SFO 04.02, ICON0, EBOOT, capas) | Aprovado em build local e no workflow |
-| Abertura no PS3 físico, marcadores, controle, retorno ao XMB | Exige PS3 físico |
+| Mapa etapa→porcentagem e códigos BOL-BOOT (teste de host) | Aprovado |
+| Compilação PPU e inspeção do PKG 0.4.3 (PARAM.SFO 04.03, ICON0, EBOOT, capas) | Aprovado em build local; workflow na publicação |
+| Abertura no PS3 físico: porcentagem sobe por etapa até 100%, tela de erro se houver aviso, controle, retorno ao XMB | Exige PS3 físico |
 | GTA San Andreas e save após o teste | Exige PS3 físico |
 
 ## Checklist físico mínimo
 
 1. No perfil original, faça uma cópia verificável do save do GTA San Andreas (pendrive, quando a edição permitir). Se não houver cópia verificável, adie o teste.
 2. Instale somente o PKG do Boladão (`BOLD00001`), sem alterar firmware, HEN/CFW ou configurações.
-3. Abra o app e observe as etapas: cor de fundo, blocos acesos e texto da etapa. Se parar, fotografe a tela inteira.
-4. No menu, navegue com o direcional, L1/R1 e X. Saia com Start ou Círculo e confira o retorno ao XMB. Repita abrindo de novo.
+3. Abra o app e observe a tela de carregamento: a porcentagem deve subir de 0% a 100% passando pelas etapas (vídeo, fonte, controle, instalados, bibliotecas, PKGi, favoritos/fila, menu), com nome e detalhe de cada uma. Se parar, fotografe a tela inteira com a porcentagem visível.
+4. Se aparecer a tela de erro/aviso, fotografe o código `BOL-BOOT-NN` e pressione X para continuar. No menu, navegue com o direcional, L1/R1 e X. Saia com Start ou Círculo e confira o retorno ao XMB. Repita abrindo de novo.
 5. Volte ao perfil original, abra o GTA San Andreas e confira que o save é reconhecido. Não compartilhe o save.
-6. Se travar, o diagnóstico fica em `/dev_hdd0/game/BOLD00001/USRDIR/boot.log`. Rollback: reinstale o PKG da 0.4.1.
+6. Se travar, o diagnóstico fica em `/dev_hdd0/game/BOLD00001/USRDIR/boot.log`. Rollback: reinstale o PKG da 0.4.2.
 
 # Homologação da prévia 0.1
 
