@@ -48,6 +48,8 @@ p{margin:.4rem 0 .9rem}
 .feature-icon{display:grid;place-items:center;width:47px;height:47px;border-radius:12px;background:#1c2949;color:var(--cyan);font-size:1.58rem}
 .gallery{margin-top:1.8rem;border:1px solid var(--line);padding:1rem 1.35rem;border-radius:13px;background:#101526}
 .gallery p{margin-bottom:.3rem}
+.catalog-cards{margin-block:1rem .3rem}
+.catalog-cards img{display:block;width:100%;height:auto;aspect-ratio:20/11;object-fit:contain;background:#0b0d18;border-radius:8px}
 .release{padding:clamp(20px,4.7vw,55px);border:1px solid #4a4d7c;border-radius:19px;display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);align-items:center;gap:1.14rem;background:linear-gradient(115deg,#151f3b,#231d3e)}
 .release h2{margin-bottom:.65rem}
 .release-actions{display:flex;flex-wrap:wrap;gap:.7rem;justify-content:flex-end}

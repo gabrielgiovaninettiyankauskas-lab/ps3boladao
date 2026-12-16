@@ -5,6 +5,24 @@ import { pathToFileURL } from 'node:url';
 const repo = 'https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao';
 const canonical = 'https://ps3boladao.netlify.app';
 const source = new URL('../site/', import.meta.url);
+const escapeHtml = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+
+async function catalogCards() {
+  const {items} = JSON.parse(await readFile(new URL('../native/catalogo-inicial.json', import.meta.url), 'utf8'));
+  return (await Promise.all(items.map(async item => {
+    const id = item.title_id;
+    const artwork = typeof id === 'string' && /^[A-Z0-9]{9}$/.test(id)
+      ? `assets/catalogo/${id}.png` : null;
+    const available = artwork && await readFile(new URL(artwork, source)).then(
+      () => true, error => { if (error.code === 'ENOENT') return false; throw error; });
+    const name = escapeHtml(item.name);
+    const display = available
+      ? `<img src="/${artwork}" width="320" height="176" loading="lazy" alt="">`
+      : '<p>Imagem ainda indisponível.</p>';
+    return `<article>${display}<h3>${name}</h3><a href="${escapeHtml(item.source_url)}">Ver página de origem</a></article>`;
+  }))).join('\n');
+}
 
 function productionOrigin(environment) {
   const address = new URL(environment.SITE_ORIGIN || environment.URL || canonical);
@@ -43,6 +61,7 @@ export async function build(output, env = process.env) {
   const page = await readFile(new URL('index.html', source), 'utf8');
   await writeFile(new URL('index.html', output), page.replaceAll('__ORIGIN__', origin)
     .replaceAll('__VERSION__', release.version)
+    .replace('__CATALOG_CARDS__', await catalogCards())
     .replaceAll('__STYLESHEET__', '/' + stylePath)
     .replaceAll('__REPO__', repo).replace('__DOWNLOAD__', download).replace('__CHECKSUM__', checksum));
   const notFound = await readFile(new URL('404.html', source), 'utf8');
