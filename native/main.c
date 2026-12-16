@@ -18,6 +18,8 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
+#include <pthread.h>
+#include <stdatomic.h>
 
 SYS_PROCESS_PARAM(1001, 0x30000);
 
@@ -62,7 +64,7 @@ static Library sources[SOURCE_COUNT - 1], incoming;
 static char personal_ids[SOURCE_COUNT - 3][LIBRARY_LIMIT][48];
 static Game catalog[GAME_COUNT];
 static bool duplicate[GAME_COUNT];
-static PkgiGame pkgi_games[PKGI_LIMIT];
+static PkgiGame *pkgi_games;
 static unsigned pkgi_count;
 static bool pkgi_truncated;
 static time_t source_updated[SOURCE_COUNT];
@@ -92,7 +94,7 @@ static bool download_return;
 static int selected_game = -1, active_game = -1, cleanup = -1;
 static unsigned pending[QUEUE_LIMIT], pending_count;
 static bool favorites[GAME_COUNT], installed_readable, quit, loaded_storage, exit_confirm;
-static bool opening = true;
+static atomic_bool startup_done;
 static char search[13], notice[128];
 static unsigned letter, frame;
 static uint64_t free_bytes;
@@ -169,6 +171,8 @@ static void load_sources(void)
         }
     }
     mark_duplicates();
+    pkgi_games = calloc(PKGI_LIMIT, sizeof *pkgi_games);
+    if (!pkgi_games) return;
     pkgi_count = pkgi_read("/dev_hdd0/game/NP00PKGI3/USRDIR", pkgi_games, &pkgi_truncated);
     for (unsigned i = 0; i < pkgi_count; ++i) {
         PkgiGame *item = &pkgi_games[i];
@@ -435,7 +439,7 @@ static void nav(void)
         snprintf(storage, sizeof storage, "%s livres no PS3", size);
     } else snprintf(storage, sizeof storage, "Armazenamento indisponível");
     label(404, 67, 16, loaded_storage && free_bytes < 1073741824 ? WARNING : CYAN, storage);
-    label(744, 69, 13, LAVENDER, "0.4.0");
+    label(744, 69, 13, LAVENDER, "0.4.1");
 }
 
 static bool busy(Transfer state);
@@ -935,10 +939,6 @@ static void edit_source(unsigned source)
 static void on_input(unsigned primary, unsigned buttons)
 {
     if (osk_source) return;
-    if (opening) {
-        if (primary || buttons) opening = false;
-        return;
-    }
     const Transfer state = transfer_snapshot();
     if (exit_confirm || cleanup >= 0) {
         if (buttons & PAD_CTRL_CROSS) {
@@ -1135,9 +1135,22 @@ static void system_callback(uint64_t status, uint64_t param, void *context)
     }
 }
 
+static void *read_startup(void *argument)
+{
+    (void)argument;
+    refresh_installed();
+    load_sources();
+    favorites_io(false);
+    queue_load();
+    atomic_store_explicit(&startup_done, true, memory_order_release);
+    return NULL;
+}
+
 int main(void)
 {
     if (tiny3d_Init(1024 * 1024) < 0) return 1;
+    tiny3d_Clear(0xff20133b, TINY3D_CLEAR_ALL);
+    tiny3d_Flip();
     unsigned char *texture = tiny3d_AllocTexture(1024 * 1024);
     if (!texture) return 2;
     ResetFont();
@@ -1150,11 +1163,42 @@ int main(void)
                      TINY3D_BLEND_RGB_FUNC_ADD | TINY3D_BLEND_ALPHA_FUNC_ADD);
     if (ioPadInit(7) != 0) return 3;
     if (cellSysutilRegisterCallback(0, system_callback, NULL) != 0) { ioPadEnd(); return 4; }
-    refresh_installed();
-    load_sources();
-    tab = PKGI;
-    favorites_io(false);
-    queue_load();
+    bool startup_received = false;
+    bool startup_failed = false;
+    pthread_t initialization;
+    /* Publish a visible start screen before reading packages or catalogues. */
+    tiny3d_Clear(0xff20133b, TINY3D_CLEAR_ALL);
+    tiny3d_Project2D();
+    label(246, 198, 48, WHITE, "PS3 BOLADÃO");
+    label(244, 265, 19, LAVENDER, "Preparando suas bibliotecas...");
+    tiny3d_Flip();
+    if (pthread_create(&initialization, NULL, read_startup, NULL)) {
+        memcpy(catalog, bundled, sizeof bundled);
+        startup_failed = true;
+        atomic_store_explicit(&startup_done, true, memory_order_release);
+    }
+    while (!atomic_load_explicit(&startup_done, memory_order_acquire)) {
+        cellSysutilCheckCallback();
+        padData input = {0};
+        if (quit || (ioPadGetData(0, &input) == 0 && input.len > PAD_BUTTON_OFFSET_DIGITAL2 &&
+            ((input.button[PAD_BUTTON_OFFSET_DIGITAL1] & PAD_CTRL_START) ||
+             (input.button[PAD_BUTTON_OFFSET_DIGITAL2] & PAD_CTRL_CIRCLE)))) {
+            /* Terminate the process without waiting for blocked storage I/O. */
+            exit(0);
+        }
+        tiny3d_Clear(0xff20133b, TINY3D_CLEAR_ALL);
+        tiny3d_Project2D();
+        label(246, 198, 48, WHITE, "PS3 BOLADÃO");
+        label(244, 265, 19, LAVENDER, "Preparando suas bibliotecas...");
+        label(244, 301, 15, MUTED, "Start ou Círculo  Voltar ao XMB");
+        tiny3d_Flip();
+    }
+    if (!startup_failed) {
+        pthread_join(initialization, NULL);
+        startup_received = true;
+    }
+    tab = pkgi_count ? PKGI : HOME;
+    if (startup_failed) snprintf(notice, sizeof notice, "Bibliotecas locais indisponíveis.");
     FILE *welcome = fopen(APP_DATA "/welcome", "rb");
     const bool first_run = welcome == NULL;
     if (welcome) fclose(welcome);
@@ -1162,7 +1206,6 @@ int main(void)
     unsigned last_primary = 0, last_buttons = 0;
     while (!quit) {
         cellSysutilCheckCallback();
-        if (frame >= 54) opening = false;
         if (frame % 60 == 0) loaded_storage = storage_free(&free_bytes);
         padData data = {0};
         if (ioPadGetData(0, &data) == 0 && data.len > 0) {
@@ -1203,17 +1246,13 @@ int main(void)
                   busy(state) ? "Sair interrompe o download atual." : "Você voltará ao menu do PS3.");
             label(132, 270, 17, CYAN, "X  Confirmar    Círculo  Cancelar");
         }
-        if (opening) {
-            panel(0, 0, 848, 512, 0x0a1023ff, 0x20133bff);
-            label(246, 198, 48, WHITE, "PS3 BOLADÃO");
-            label(262, 265, 24, LAVENDER, "Seu PS3. Um novo nível.");
-            panel(247, 309, 5.2f * frame + 3, 4, CYAN, 0x9867ffff);
-        }
         tiny3d_Flip();
         ++frame;
     }
     transfer_shutdown();
-    queue_save(active_game >= 0 && package_bytes(&catalog[active_game], false));
+    if (startup_received)
+        queue_save(active_game >= 0 && package_bytes(&catalog[active_game], false));
+    free(pkgi_games);
     if (first_run) {
         welcome = fopen(APP_DATA "/welcome", "wb");
         if (welcome) fclose(welcome);

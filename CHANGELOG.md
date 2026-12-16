@@ -1,5 +1,10 @@
 # Histórico
 
+## 0.4.1-preview
+
+- A primeira tela é exibida antes da leitura do disco. O inventário local e o catálogo do PKGi são carregados em segundo plano.
+- Start ou Círculo volta ao XMB durante o carregamento. A memória do catálogo PKGi é reservada sob demanda.
+
 ## 0.4.0-preview
 
 - Ícone do CJ no XMB e aba de jogos do PKGi em modo de leitura, com deduplicação, busca e paginação.
