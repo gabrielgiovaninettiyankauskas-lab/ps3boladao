@@ -66,8 +66,8 @@ def assets(build, package):
     portrait.thumbnail((132, 176), Image.Resampling.LANCZOS)
     icon.paste(portrait, (0, 176 - portrait.height), portrait)
     draw.text((121, 48), 'PS3', fill='#a4e9ff', font=ImageFont.load_default(size=25))
-    draw.text((121, 77), 'BOLADÃO', fill='white', font=ImageFont.load_default(size=35))
-    draw.text((122, 122), 'Seu PS3. Um novo nível.', fill='#9fa8e4',
+    draw.text((121, 77), 'BOLADAO', fill='white', font=ImageFont.load_default(size=35))
+    draw.text((122, 122), 'Jogos no PS3', fill='#9fa8e4',
               font=ImageFont.load_default(size=12))
     icon.save(package / 'ICON0.PNG')
 
