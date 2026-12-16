@@ -6,6 +6,8 @@
 
 Central homebrew gratuita para PlayStation 3. O aplicativo reúne um catálogo inicial de três jogos independentes, busca por nome, favoritos, downloads pela conexão do console e consulta ao espaço interno.
 
+[Site oficial e tutorial](https://ps3boladao.netlify.app/)
+
 ## Versão 0.1
 
 O PKG da versão de teste foi compilado e inspecionado no Windows. Instalação, abertura, controle e rede aguardam homologação no PS3 em HEN e CFW. A galeria receberá capturas reais após a primeira execução confirmada.
@@ -22,7 +24,7 @@ Durante o download, mantenha o app aberto. A limpeza do aplicativo remove arquiv
 
 O código nativo em C fica em `native/`. A compilação usa PS3DK v0.38.31, Python 3.12 e Pillow 12.3.0. O site estático fica em `site/` e usa Node 22 ou superior. Rode `npm run build` para gerar `dist/` e `npm test` para validar o HTML de produção.
 
-O projeto não precisa de segredos para publicar o site. A Netlify usa `netlify.toml` e o domínio HTTPS de produção para as URLs de indexação. O nome atual do domínio é confirmado no painel da Netlify.
+O projeto não precisa de segredos para publicar o site. A Netlify acompanha a branch `main`, usa `netlify.toml` e aplica o domínio HTTPS de produção nas URLs de indexação.
 
 ## Créditos
 
