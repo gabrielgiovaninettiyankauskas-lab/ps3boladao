@@ -19,6 +19,12 @@ test('site, links internos, recursos, SEO, 404 e robots', async () => {
     assert.match(html, /lang="pt-BR"/);
     assert.match(html, /rel="canonical" href="https:\/\/ps3boladao\.netlify\.app\//);
     assert.match(html, /aguardam homologação/);
+    const release = JSON.parse(await readFile(new URL('../site/release.json', import.meta.url), 'utf8'));
+    if (release.public) {
+      for (const name of [release.pkg, release.zip])
+        assert.ok(html.includes('/releases/download/' + release.tag + '/' + name));
+      assert.ok(html.includes(release.sha256));
+    }
     assert.doesNotMatch(html, /__[A-Z]+__/);
     assert.doesNotMatch(html, /<script(?! type="application\/ld\+json")/);
     const schema = html.match(/<script type="application\/ld\+json">(.+)<\/script>/)[1];
