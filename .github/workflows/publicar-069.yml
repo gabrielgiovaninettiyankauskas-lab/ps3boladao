@@ -1,0 +1,87 @@
+name: Publicar prévia Boladão 0.6.9 testada
+on:
+  push:
+    branches: [publicacao-069]
+    paths: ['.github/workflows/publicar-069.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency: publicar-069
+jobs:
+  publicar:
+    if: github.ref == 'refs/heads/publicacao-069'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Aguardar compilação e publicar somente se aprovada
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          run=50155079428
+          expected=195dfd5df088470da05e594666303800fe5cdc04
+          actual=$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)
+          test "$actual" = "$expected"
+          for i in $(seq 1 100); do
+            status=$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json status,conclusion)
+            if [[ $(jq -r .status <<< "$status") == completed ]]; then
+              test "$(jq -r .conclusion <<< "$status")" = success
+              break
+            fi
+            sleep 6
+          done
+          test "$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json conclusion --jq .conclusion)" = success
+          artifact="$RUNNER_TEMP/boladao069"
+          mkdir -p "$artifact"
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name PS3_BOLADAO_0_6_9 --dir "$artifact"
+          cd "$artifact"
+          sha256sum -c PS3_BOLADAO_0_6_9_preview.sha256
+          unzip -tq PS3_BOLADAO_0_6_9_COMPLETO.zip
+          cd "$GITHUB_WORKSPACE"
+          git fetch origin main
+          git checkout main
+          export ARTIFACT="$artifact"
+          python3 - <<'PY'
+          import hashlib,json,os,shutil,struct,zipfile
+          from pathlib import Path
+          a=Path(os.environ["ARTIFACT"])
+          pkg="PS3_BOLADAO_0_6_9_preview.pkg"
+          archive="PS3_BOLADAO_0_6_9_COMPLETO.zip"
+          binary=(a/pkg).read_bytes()
+          sha=hashlib.sha256(binary).hexdigest()
+          assert binary[:4]==b"\x7fPKG" and struct.unpack_from(">Q",binary,24)[0]==len(binary)
+          assert binary[48:96].split(b"\0")[0]==b"UP0001-BOLD00001_00-PS3BOLADAO000001"
+          assert (a/"PS3_BOLADAO_0_6_9_preview.sha256").read_text().split()[0]==sha
+          with zipfile.ZipFile(a/archive) as z:
+              assert hashlib.sha256(z.read(pkg)).hexdigest()==sha
+              for name in ("scripts/catalog.mjs","scripts/comercial.mjs","scripts/build-site.mjs","scripts/test-site.mjs","scripts/gamedb.py","native/catalogo-inicial.json","native/validar_catalogo.py","site/catalogo-gamedb.json","docs/saida-069.md"):
+                  p=Path(name)
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_bytes(z.read("codigo-fonte/"+name))
+          dest=Path("site/assets/downloads")
+          dest.mkdir(parents=True,exist_ok=True)
+          for name in (pkg,archive,"PS3_BOLADAO_0_6_9_preview.sha256"): shutil.copyfile(a/name,dest/name)
+          Path("site/release.json").write_text(json.dumps(dict(version="0.6.9",public=True,tag="v0.6.9-preview",pkg=pkg,zip=archive,sha256=sha,direct=True),indent=2)+"\n")
+          p=Path("site/index.html")
+          page=p.read_text()
+          marker='<div class="release-actions">'
+          assert marker in page
+          page=page.replace(marker,'<p><strong>0.6.9:</strong> Correção de encerramento do vídeo e da fila. Atalho experimental desativado; instale pelo menu do PS3 após sair pelo botão PS. Teste físico pendente.</p>'+marker,1)
+          p.write_text(page)
+          PY
+          python3 native/validar_catalogo.py native/catalogo-inicial.json
+          npm run build
+          npm test
+          gh release create v0.6.9-preview "$artifact/PS3_BOLADAO_0_6_9_preview.pkg" "$artifact/PS3_BOLADAO_0_6_9_preview.sha256" "$artifact/PS3_BOLADAO_0_6_9_COMPLETO.zip" --repo "$GITHUB_REPOSITORY" --target "$expected" --prerelease --title 'PS3 Boladão 0.6.9 — Encerramento seguro' --notes 'Corrige encerramento e registra diagnóstico; preserva catálogos e PKGs. Atalho experimental desativado até teste físico. Compilação e inspeção aprovadas. Teste físico pendente. Não modifica licenças nem jogos instalados. Consulte LEIA-ME_SAIDA_0.6.9.md no ZIP.'
+          git add scripts/catalog.mjs scripts/comercial.mjs scripts/build-site.mjs scripts/test-site.mjs scripts/gamedb.py native/catalogo-inicial.json native/validar_catalogo.py docs/saida-069.md site/release.json site/index.html
+          git add -f site/catalogo-gamedb.json site/assets/downloads/PS3_BOLADAO_0_6_9_preview.pkg site/assets/downloads/PS3_BOLADAO_0_6_9_COMPLETO.zip site/assets/downloads/PS3_BOLADAO_0_6_9_preview.sha256
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Publica biblioteca e prévia 0.6.9 verificadas'
+          git push origin HEAD:main
