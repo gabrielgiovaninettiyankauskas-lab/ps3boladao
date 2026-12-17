@@ -354,7 +354,9 @@ static void load_pkgi(void)
                      found ? found : "NAO esta no catalogo lido no console");
         }
     }
-    pkgi_installable = pkgi_diag.installable;
+    pkgi_installable = 0;
+    for (unsigned i = 0; i < pkgi_count; ++i)
+        if (pkgi_no_rap_candidate(&pkgi_games[i])) ++pkgi_installable;
     boot_log("pkgi: %u jogos (%u instalaveis, %u filtrados demo/nao-jogo)%s "
              "(pastas verificadas=%u, achado em %s)",
              pkgi_count, pkgi_installable, pkgi_diag.rej_filtered,
@@ -685,7 +687,7 @@ static void boot_header(void)
 {
     label_center(424, 58, 46, WHITE, "PS3 BOLADÃO");
     label_center(424, 112, 17, MUTED, "Seu PS3. Um novo nível.");
-    label(758, 34, 13, MUTED, "0.5.7");
+    label(758, 34, 13, MUTED, "0.5.8");
     panel(374, 140, 100, 2, CYAN, CYAN);
 }
 
@@ -1046,6 +1048,7 @@ static unsigned game_list(unsigned *indices)
     for (unsigned i = start; i < limit; ++i) {
         const Game *game = &catalog[i];
         if (!game->id) continue;
+        if (showcase && !pkgi_no_rap_candidate(&pkgi_games[i - PKGI_FIRST])) continue;
         const unsigned source = game_library(game);
         if (tab == LIBRARY && library_filter) {
             if (source != library_filter) continue;
@@ -1129,7 +1132,7 @@ static void nav(void)
         label(624, 42, 15, cpu_temp >= 75 || rsx_temp >= 75 ? WARNING : MUTED, temps);
     } else
         label(624, 42, 13, MUTED, "CPU/RSX: sem leitura");
-    label(758, 68, 13, MUTED, "0.5.7");
+    label(758, 68, 13, MUTED, "0.5.8");
 }
 
 static bool busy(Transfer state);
@@ -1303,11 +1306,11 @@ static unsigned game_variants(const PkgiGame *out[VARIANT_MAX])
     const unsigned idx = (unsigned)selected_game - PKGI_FIRST;
     if (idx >= pkgi_count) return 0;
     const char *key = pkgi_games[idx].key;
-    unsigned count = 1;
-    out[0] = &pkgi_games[idx];
+    unsigned count = 0;
+    if (pkgi_no_rap_candidate(&pkgi_games[idx])) out[count++] = &pkgi_games[idx];
     for (unsigned i = 0; i < pkgi_variant_count(); ++i) {
         const PkgiGame *v = pkgi_variant(i);
-        if (!v || strcmp(v->key, key)) continue;
+        if (!pkgi_no_rap_candidate(v) || strcmp(v->key, key)) continue;
         bool dup = false;
         for (unsigned j = 0; j < count; ++j)
             if (!strcmp(out[j]->id, v->id)) dup = true;
@@ -1417,7 +1420,7 @@ static void details(void)
                      v->lang == PKGI_LANG_PT ? "Português" :
                      v->lang == PKGI_LANG_EN ? "Provável inglês" : "Outro idioma",
                      v->region, size,
-                     *v->url ? "Disponível para baixar" : "Sem endereço de PKG");
+                     "RAP dispensado (lista)");
             label(294, y + 2, 14, focus ? WHITE : LAVENDER, line);
             y += 26;
         }
@@ -1454,7 +1457,7 @@ static void details(void)
               queued ? "X  Acompanhar download" : "X  Adicionar à fila");
     } else {
         action_button(282, y, 150, game);
-        label(446, y + 6, 14, MUTED, "X baixa com barra 0% a 100%");
+        label(446, y + 6, 14, MUTED, "Licença não verificada no PS3");
     }
     label(282, 391, 14, LAVENDER, favorites[selected_game] ?
           "Triângulo  Remover dos favoritos" : "Triângulo  Adicionar aos favoritos");
@@ -1525,7 +1528,7 @@ static int commercial_match(unsigned item, int *installed_index)
     }
     for (unsigned pass = 0; pass < 1 && cached_result == -1; ++pass)
         for (unsigned i = PKGI_FIRST; i < PKGI_FIRST + pkgi_count; ++i) {
-            if (!catalog[i].id) continue;
+            if (!catalog[i].id || !pkgi_no_rap_candidate(&pkgi_games[i - PKGI_FIRST])) continue;
             normalize_name(candidate, sizeof candidate, catalog[i].name);
             if (*wanted && !strcmp(wanted, candidate)) {
                 cached_result = (int)i;
@@ -1867,7 +1870,7 @@ static void search_header(unsigned count, const char *right)
 {
     char line[150];
     snprintf(line, sizeof line,
-             "Vitrine PKGi | %u jogos de PS3 sem duplicados (%u instaláveis)%s",
+             "PKGi | %u encontrados | %u indicados sem RAP%s",
              count, pkgi_installable, pkgi_truncated ? " (limite)" : "");
     if (tab == SEARCH && !pkgi_count)
         snprintf(line, sizeof line, "Pesquisar nos jogos do Boladão");
@@ -2010,7 +2013,7 @@ static void content(Transfer state)
         if (tab == PKGI || tab == HOME || (tab == SEARCH && pkgi_count)) {
             char line[150];
             snprintf(line, sizeof line,
-                     "Vitrine PKGi | %u jogos de PS3 sem duplicados (%u instaláveis)%s",
+                     "PKGi | %u encontrados | %u indicados sem RAP%s",
                      count, pkgi_installable, pkgi_truncated ? " (limite)" : "");
             label(42, 112, 17, CYAN, line);
             search_box();
@@ -2040,7 +2043,7 @@ static void content(Transfer state)
             panel(42, 172, 765, 76, 0x2b3d5cff, PANEL);
             pkgi_diag_lines(54, 182, 16);
             label(54, 228, 14, MUTED,
-                  "Sem inventar jogos: a vitrine mostra só o catálogo lido no console.");
+                  "Sem indicações explícitas de RAP dispensado para esta busca.");
         } else if (!count && tab == HOME && !pkgi_count) {
             panel(42, 172, 765, 76, 0x2b3d5cff, PANEL);
             pkgi_diag_lines(54, 182, 16);
@@ -2688,6 +2691,10 @@ static void on_input(unsigned primary, unsigned buttons)
             }
             return;
         }
+        if ((buttons & PAD_CTRL_CROSS) && selected_game >= (int)PKGI_FIRST && !chosen_variant()) {
+            snprintf(notice, sizeof notice, "Licença não confirmada no catálogo. Nenhum download iniciado.");
+            return;
+        }
         if ((buttons & PAD_CTRL_CROSS) && !*game->url) {
             snprintf(notice, sizeof notice, "Sem endereço de PKG. Selecione outra versão.");
             return;
@@ -2917,7 +2924,7 @@ int main(void)
     FILE *welcome = NULL;
     const int video = tiny3d_Init(1024 * 1024);
     if (video < 0) return 1;
-    boot_log("PS3 BOLADAO 0.5.7-preview boot (log em buffer)");
+    boot_log("PS3 BOLADAO 0.5.8-preview boot (log em buffer)");
     boot_log("etapa 0 video: tiny3d_Init=%d", video);
     if (!boot_progress_to(0, 0, 1, "Ligando o vídeo")) goto shutdown;
     if (!boot_progress_to(0, 1, 1, "Vídeo pronto")) goto shutdown;
