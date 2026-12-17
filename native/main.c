@@ -195,7 +195,7 @@ static void source_path(char *path, size_t capacity, unsigned source, const char
 static void mark_duplicates(void)
 {
     memset(duplicate, 0, sizeof duplicate);
-    for (size_t i = BUNDLED_COUNT + 2 * LIBRARY_LIMIT; i < PKGI_FIRST; ++i) {
+    for (size_t i = BUNDLED_COUNT; i < PKGI_FIRST; ++i) {
         if (!catalog[i].id) continue;
         for (size_t j = 0; j < i; ++j)
             if (catalog[j].id && !strcmp(catalog[i].title_id, catalog[j].title_id)) {
@@ -1070,7 +1070,7 @@ static unsigned game_list(unsigned *indices)
         const unsigned source = game_library(game);
         if (tab == LIBRARY && library_filter) {
             if (source != library_filter) continue;
-        } else if (!showcase && (source < 3 || duplicate[i])) continue;
+        } else if (!showcase && duplicate[i]) continue;
         if (tab == FAVORITES && !favorites[i]) continue;
         if (tab == LIBRARY && region_filter &&
             strcmp(game->region ? game->region : "ALL",
@@ -1556,6 +1556,12 @@ static int commercial_match(unsigned item, int *installed_index)
             cached_result = -2;
             cached_installed = (int)i;
         }
+    }
+    for (unsigned i = BUNDLED_COUNT; commercial[item].platform == PKGI_PS3 &&
+         i < PKGI_FIRST && cached_result == -1; ++i) {
+        if (!catalog[i].id || !*catalog[i].url || duplicate[i]) continue;
+        normalize_name(candidate, sizeof candidate, catalog[i].name);
+        if (*wanted && !strcmp(wanted, candidate)) cached_result = (int)i;
     }
     for (unsigned pass = 0; pass < 1 && cached_result == -1; ++pass)
         for (unsigned i = PKGI_FIRST; i < PKGI_FIRST + pkgi_count; ++i) {
@@ -2250,8 +2256,7 @@ static void content(Transfer state)
             boladao_fit_text(name, sizeof name, commercial[item].name, 22);
             label(573, 316, 16, WHITE, name);
             const char *status = match == -2 ? "Instalado neste PS3" :
-                match >= (int)PKGI_FIRST ? "X: ver pacote" :
-                match >= 0 ? "No catálogo do console" :
+                match >= 0 ? "X: ver pacote" :
                 "Somente referência";
             label(573, 340, 13, CYAN, status);
             if (match >= 0) {
@@ -2858,7 +2863,7 @@ static void on_input(unsigned primary, unsigned buttons)
             if ((buttons & PAD_CTRL_CROSS) && selection < count) {
                 int installed_index = -1;
                 const int match = commercial_match(indices[selection], &installed_index);
-                if (match >= (int)PKGI_FIRST) selected_game = match;
+                if (match >= 0) selected_game = match;
                 else snprintf(notice, sizeof notice, "Ficha informativa; sem pacote autorizado correspondente.");
             }
         }
