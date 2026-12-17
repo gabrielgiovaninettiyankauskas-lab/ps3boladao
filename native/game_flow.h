@@ -22,6 +22,11 @@ static inline const char *flow_label(GameFlow flow)
         default: return "CONSULTA";
     }
 }
+/* A confirmação da edição local não substitui a validação de licença do PS3. */
+static inline bool flow_needs_confirmation(bool local_pkgi, bool edition_confirmed)
+{
+    return local_pkgi && !edition_confirmed;
+}
 /* Filtro de apresentação, jamais autorização para baixar. O catálogo
    completo inclui itens sem pacote; o modo disponíveis é voluntário. */
 static inline bool catalog_visible(bool available_only, bool installed,

@@ -1,6 +1,11 @@
 #include "game_flow.h"
 #include <assert.h>
 int main(void) {
+    assert(flow_needs_confirmation(true,false));
+    assert(!flow_needs_confirmation(true,true));
+    assert(!flow_needs_confirmation(false,false));
+    /* Nenhuma confirmação muda a detecção de instalação ou o estado do pacote. */
+    assert(game_flow(false,true,true,false) == FLOW_INSTALL);
     assert(game_flow(true,true,true,true) == FLOW_PLAY);
     assert(game_flow(false,true,true,false) == FLOW_INSTALL);
     assert(game_flow(false,true,false,false) == FLOW_INSTALL);

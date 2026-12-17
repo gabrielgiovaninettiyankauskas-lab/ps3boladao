@@ -1,4 +1,4 @@
-"""Inspect and stage PS3 Boladão's 0.6.4 preview without publishing it."""
+"""Inspect and stage PS3 Boladão's 0.6.5 preview without publishing it."""
 import argparse
 import hashlib
 import os
@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "release-out"
 TITLE_ID = "BOLD00001"
 CONTENT_ID = "UP0001-BOLD00001_00-PS3BOLADAO000001"
-NAME = "PS3_BOLADAO_0_6_4_preview"
+NAME = "PS3_BOLADAO_0_6_5_preview"
 ROLLBACK_HASH = "ba778851da7ba6dc457dc3f73fdfea9b894c96f1e18bf4fe0e3fff7a302e5112"
 
 
@@ -41,7 +41,7 @@ def inspect(pkg, sdk):
         subprocess.run([str(tool), "-x", str(pkg)], cwd=directory, check=True)
         contents = Path(directory) / CONTENT_ID
         fields = sfo_fields((contents / "PARAM.SFO").read_bytes())
-        assert fields["TITLE_ID"] == TITLE_ID and fields["APP_VER"] == fields["VERSION"] == "04.24"
+        assert fields["TITLE_ID"] == TITLE_ID and fields["APP_VER"] == fields["VERSION"] == "04.25"
         assert (contents / "ICON0.PNG").read_bytes() == (ROOT / "native/build/package/ICON0.PNG").read_bytes()
         executable = contents / "USRDIR/EBOOT.BIN"
         assert executable.stat().st_size > 4096 and executable.read_bytes().startswith(b"SCE\0")
@@ -63,7 +63,7 @@ def main():
     shutil.copyfile(original, pkg)
     checksum = pkg.with_suffix(".sha256")
     checksum.write_text(f"{digest}  {pkg.name}\n", encoding="ascii")
-    archive = OUT / "PS3_BOLADAO_0_6_4_COMPLETO.zip"
+    archive = OUT / "PS3_BOLADAO_0_6_5_COMPLETO.zip"
     tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
         for file in (pkg, checksum):
@@ -80,6 +80,7 @@ def main():
         bundle.write(ROOT / "docs/catalogo-062.md", "LEIA-ME_CATALOGO_0.6.2.md")
         bundle.write(ROOT / "docs/fluxo-063.md", "LEIA-ME_FLUXO_0.6.3.md")
         bundle.write(ROOT / "docs/vitrine-064.md", "LEIA-ME_VITRINE_0.6.4.md")
+        bundle.write(ROOT / "docs/recuperacao-065.md", "LEIA-ME_RECUPERACAO_0.6.5.md")
         for filename in ("catalogo-ps1.json", "catalogo-ps2.json", "catalogo-gamedb.json"):
             bundle.write(ROOT / "site" / filename, f"codigo-fonte/site/{filename}")
         if args.report:
