@@ -31,6 +31,7 @@ bool transfer_library(const char *url);
 bool transfer_cover(const char *url);
 bool transfer_export(const Game *game);
 bool protected_game(const Game *game);
+uint64_t exported_bytes(const Game *game);
 bool exported_package(const Game *game);
 bool installation_slot_free(const Game *game);
 void export_path(char *out, unsigned size, const Game *game);

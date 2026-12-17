@@ -1,0 +1,7 @@
+# 0.6.3 — fluxo de instalação claro
+- Abertura na vitrine de candidatos à instalação e jogos detectados, não nas fichas de referência. Cima foca os consoles e esquerda/direita troca, L2/R2 também troca; Quadrado pesquisa. Select abre Meus jogos. As fichas informativas permanecem separadas.
+- BAIXAR, INSTALAR e JOGAR mostram estados diferenciados. INSTALAR prepara o PKG e, quando já exportado, abre as instruções específicas de XMB. Apenas confirmar Ir ao XMB encerra o aplicativo. Círculo cancela.
+- Detecta PARAM.SFO e EBOOT existentes e variações do mesmo título no PKGi; não baixa/reinstala automaticamente. Pasta ocupada sem EBOOT também bloqueia instalação. Não altera os jogos nem os saves.
+- Nome legível do PKG quando livre, sufixo com TITLE_ID em colisão. Reutiliza arquivos antigos conferidos sem renomear, excluir ou substituir. O nome externo não altera o ContentID interno. Não presume licença válida nem teste físico só pelo cabeçalho.
+- O mecanismo de download/instalação e a proteção de San Andreas foram preservados. A instalação depende do gerenciador de pacotes do PS3, e não é automática. A disponibilidade depende das listas locais e dos pacotes devidamente autorizados. Não acrescenta novas fontes comerciais ou autorizações.
+- Testes automatizados: estados de botão, nomes seguros, layout PKG, catálogos, busca, capas e site. Compilação e inspeção do PKG pela CI. Validação do controle, do XMB, das licenças e de execução no PS3 físico ainda necessária.

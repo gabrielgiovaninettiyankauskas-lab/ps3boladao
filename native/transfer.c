@@ -1,6 +1,7 @@
 #include "transfer.h"
 #include "library.h"
 #include "pkg_layout.h"
+#include "game_flow.h"
 #include <cell/cell_fs.h>
 #include <cell/hash/libsha256.h>
 #include <http/https.h>
@@ -46,9 +47,27 @@ static void path(char *out, size_t count, const Game *game, bool partial)
     snprintf(out, count, "%s/%s.%s", APP_DOWNLOADS, game->id, partial ? "part" : "pkg");
 }
 
+static uint64_t file_bytes(const Game *game, const char *file, bool partial);
+
+static bool path_exists(const char *file)
+{
+    CellFsStat info;
+    return cellFsStat(file, &info) == 0;
+}
+
 void export_path(char *out, unsigned size, const Game *game)
 {
-    snprintf(out, size, "%s/BOLD00001-%s-%s.pkg", PACKAGES, game->title_id, game->id);
+    char legacy[160], friendly[160], named[72], alternate[160];
+    snprintf(legacy, sizeof legacy, "%s/BOLD00001-%s-%s.pkg", PACKAGES, game->title_id, game->id);
+    pkg_friendly_name(named, sizeof named, game->name);
+    snprintf(friendly, sizeof friendly, "%s/%s.pkg", PACKAGES, named);
+    snprintf(alternate, sizeof alternate, "%s/%s [%s].pkg", PACKAGES, named, game->title_id);
+    /* Reaproveita exportação anterior e nunca substitui outro título. */
+    const char *chosen = file_bytes(game, legacy, false) ? legacy :
+        file_bytes(game, friendly, false) ? friendly :
+        file_bytes(game, alternate, false) ? alternate :
+        !path_exists(friendly) ? friendly : alternate;
+    snprintf(out, size, "%s", chosen);
 }
 
 bool protected_game(const Game *game)
@@ -112,12 +131,16 @@ uint64_t package_bytes(const Game *game, bool partial)
     return file_bytes(game, file, partial);
 }
 
-bool exported_package(const Game *game)
+uint64_t exported_bytes(const Game *game)
 {
     char file[160];
     export_path(file, sizeof file, game);
-    const uint64_t bytes = package_bytes(game, false);
-    return bytes && file_bytes(game, file, false) == bytes;
+    return file_bytes(game, file, false);
+}
+
+bool exported_package(const Game *game)
+{
+    return exported_bytes(game) != 0;
 }
 
 int remove_partial(const Game *game)
@@ -552,14 +575,15 @@ static void *export_package(void *argument)
     bool created = false;
     int destination = -1;
     if (!installation_slot_free(game)) { value.code = 20; goto done; }
-    value.total = package_bytes(game, false);
-    if (!value.total) { value.code = 25; goto done; }
-    if (exported_package(game)) {
+    value.total = exported_bytes(game);
+    if (value.total) {
         value.received = value.total;
         value.state = EXPORTED;
         value.code = 0;
         goto done;
     }
+    value.total = package_bytes(game, false);
+    if (!value.total) { value.code = 25; goto done; }
     uint64_t free_bytes;
     if (!storage_free(&free_bytes)) goto done;
     const uint64_t needed = pkg_space_needed(value.total, 0);
