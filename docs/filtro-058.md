@@ -1,0 +1,3 @@
+# 0.5.8 — filtro conservador de PKGi
+
+Exibe na vitrine apenas variantes com indicação explícita RAP not Required e coluna RAP vazia. Ausência de informação não prova dispensa. O indicador é uma declaração do catálogo, não verificação de licença, de gratuidade nem de execução. Jogos já instalados continuam em Meus jogos. Não modifica PKGi, firmware, licenças, saves ou downloads existentes. Se a fonte não declarar esse dado, a vitrine poderá ficar vazia. A edição integral de um título comercial pode exigir licença mesmo que exista uma versão gratuita. Instale por cima da 0.5.7 e realize teste físico.
