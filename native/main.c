@@ -111,9 +111,8 @@ static unsigned variant_selection;
 static int variant_for = -1;
 static unsigned pending[QUEUE_LIMIT + 1], pending_count;
 static bool cancel_active, start_after_cover;
-static int license_prompt = -1, deferred_game = -1, auto_install_prompt = -1;
-static char authorized_id[PKGI_LIMIT][20];
-static bool license_from_queue;
+static int deferred_game = -1, auto_install_prompt = -1;
+static bool edition_hint[PKGI_LIMIT];
 static void on_input(unsigned primary, unsigned buttons);
 static bool favorites[GAME_COUNT], installed_readable, quit, loaded_storage, exit_confirm;
 static bool font_ready, pad_ready, callback_ready;
@@ -167,7 +166,7 @@ static signed char highlight_cache[GAME_COUNT];
 static unsigned list_generation = 1;
 static unsigned platform_filter = PKGI_PS3;
 static unsigned platform_counts[4], pkgi_platform_total[4];
-static bool platform_focus, available_only;
+static bool platform_focus, available_only = true;
 static const char *installed_variant_id[PKGI_LIMIT];
 static void index_installed_variants(void);
 static int xmb_reason; /* 1: instalar, 2: jogar clássico */
@@ -374,6 +373,7 @@ static void load_pkgi(void)
     if (!found) found = pkgi_try_dir("/dev_usb001");
     for (unsigned i = 0; i < pkgi_count; ++i) {
         PkgiGame *item = &pkgi_games[i];
+        edition_hint[i] = item->no_rap_declared;
         catalog[PKGI_FIRST + i] = (Game){.id = item->local_id, .title_id = item->id,
             .name = item->name, .author = "PKGi PS3", .category = (const char *[]){"Jogo", "Jogo PS1", "Jogo PS2", "Jogo PS3"}[item->platform], .description = "",
             .version = "", .url = item->url, .source = "", .notice = "",
@@ -798,7 +798,7 @@ static void boot_header(void)
 {
     label_center(424, 58, 46, WHITE, "PS3 BOLADÃO");
     label_center(424, 112, 17, MUTED, "Seu PS3. Um novo nível.");
-    label(758, 34, 13, MUTED, "0.6.6");
+    label(758, 34, 13, MUTED, "0.6.7");
     panel(374, 140, 100, 2, CYAN, CYAN);
 }
 
@@ -1149,28 +1149,22 @@ static bool catalog_cover(const Game *game, unsigned slot, float x, float y, flo
     return cover(game, slot, x, y, w, h);
 }
 
-static bool edition_confirmed(unsigned index)
-{
-    if (index < PKGI_FIRST) return true;
-    if (index >= PKGI_FIRST + pkgi_count || !catalog[index].id) return false;
-    return !strcmp(authorized_id[index - PKGI_FIRST], catalog[index].id);
-}
 static bool known_license_error(const Game *game)
 {
-    return !strcmp(game->title_id, "NPUB30825");
+    return reported_license_failure(game->title_id);
 }
 static bool reported_playable(const Game *game)
 {
     const char *id = installed_title_for(game);
     return id && !strcmp(id, "NPUB31470");
 }
-static bool require_consent(unsigned index, bool from_queue)
+static bool preferred_candidate(unsigned i)
 {
-    if (index >= GAME_COUNT || !catalog[index].id) return true;
-    if (!flow_needs_confirmation(index >= PKGI_FIRST, edition_confirmed(index))) return false;
-    license_prompt = (int)index;
-    license_from_queue = from_queue;
-    return true;
+    const Game *game = &catalog[i];
+    /* A seleção por indicação se aplica ao PS3; não reduz PS1/PS2. */
+    return selection_candidate(i >= PKGI_FIRST && pkgi_games[i-PKGI_FIRST].platform == PKGI_PS3,
+        i >= PKGI_FIRST && edition_hint[i - PKGI_FIRST], game_installed(game),
+        *game->url != 0, protected_game(game), known_license_error(game));
 }
 
 static uint64_t ready_bytes(const Game *game)
@@ -1185,6 +1179,7 @@ static GameFlow display_flow(const Game *game)
     static const char *ids[GAME_COUNT];
     static GameFlow values[GAME_COUNT];
     unsigned i = (unsigned)(game - catalog);
+    if (known_license_error(game)) return FLOW_UNAVAILABLE;
     if (game_installed(game)) return FLOW_PLAY;
     if (!tick[i] || frame + 1 - tick[i] >= 60 || ids[i] != game->id) {
         tick[i] = frame + 1;
@@ -1244,8 +1239,8 @@ static unsigned local_platform(unsigned i)
 static bool local_visible(unsigned i, bool pkgi_only, bool filter)
 {
     const Game *game = &catalog[i];
-    return local_catalog_entry(i, pkgi_only) &&
-        catalog_visible(filter, game_installed(game), *game->url != 0, protected_game(game));
+    return local_catalog_entry(i, pkgi_only) && !known_license_error(game) &&
+        (!filter || preferred_candidate(i));
 }
 
 static unsigned game_list(unsigned *indices)
@@ -1274,7 +1269,7 @@ static unsigned game_list(unsigned *indices)
     const unsigned limit = showcase ? PKGI_FIRST + pkgi_count : PKGI_FIRST;
     for (unsigned i = start; i < limit; ++i) {
         const Game *game = &catalog[i];
-        if (!game->id) continue;
+        if (!game->id || known_license_error(game)) continue;
         const unsigned platform = local_platform(i);
         if (showcase && tab != FAVORITES && platform != platform_filter) continue;
         if (showcase && !local_visible(i, tab == PKGI, available_only && tab != FAVORITES)) continue;
@@ -1358,7 +1353,7 @@ static void nav(void)
     panel(42, 97, 764, 1, 0x2b3d5cff, 0x2b3d5cff);
     label(62, 34, 30, WHITE, "PS3 BOLADÃO");
     label(64, 68, 14, MUTED, "Seu PS3. Um novo nível.");
-    label(392, 36, 22, WHITE, tab == HOME && available_only ? "Disponíveis" : tabs[tab]);
+    label(392, 36, 22, WHITE, tab == HOME && available_only ? "Seleção" : tabs[tab]);
     char storage[70], size[32];
     if (loaded_storage) {
         format_size(size, sizeof size, free_bytes);
@@ -1372,7 +1367,7 @@ static void nav(void)
         label(624, 42, 15, cpu_temp >= 75 || rsx_temp >= 75 ? WARNING : MUTED, temps);
     } else
         label(624, 42, 13, MUTED, "CPU/RSX: sem leitura");
-    label(758, 68, 13, MUTED, "0.6.6");
+    label(758, 68, 13, MUTED, "0.6.7");
 }
 
 static bool busy(Transfer state);
@@ -1608,6 +1603,7 @@ static void use_variant(unsigned index, const PkgiGame *v)
 {
     Game *game = &catalog[index];
     if (!strcmp(game->id, v->local_id)) return;
+    if (index >= PKGI_FIRST) edition_hint[index - PKGI_FIRST] = v->no_rap_declared;
     game->id = v->local_id;
     game->title_id = v->id;
     game->url = v->url;
@@ -1641,6 +1637,7 @@ static void prepare_variant_selection(void)
             }
             if (!game_installed(game) && !ready_bytes(game)) {
                 for (unsigned i = 0; i < vcount; ++i) {
+                    if (reported_license_failure(variants[i]->id)) continue;
                     Game probe = *game;
                     probe.id = variants[i]->local_id; probe.title_id = variants[i]->id;
                     probe.expected_size = variants[i]->bytes;
@@ -1698,7 +1695,7 @@ static void details(void)
                      v->lang == PKGI_LANG_PT ? "Português indicado" :
                      v->lang == PKGI_LANG_EN ? "Inglês provável" : "Idioma não informado",
                      v->region, size,
-                     "Licença não verificada");
+                     reported_license_failure(v->id) ? "Erro relatado" : "Não testado");
             static const int row_sizes[] = {14, 12, 10};
             label_name_full(294, y + 2, 496, 1, row_sizes, 3,
                             focus ? WHITE : LAVENDER, line);
@@ -1712,7 +1709,10 @@ static void details(void)
     const bool current = active_game == selected_game;
     const Transfer state = transfer_snapshot();
     const bool has_package = !(current && busy(state)) && display_flow(game) == FLOW_INSTALL;
-    if (game_installed(game) || chosen_installed) {
+    if (known_license_error(game)) {
+        label(282, y + 6, 15, WARNING, "Somente consulta — erro de licença relatado.");
+        label(282, y + 26, 14, MUTED, "Use o XMB para verificar a licença da edição.");
+    } else if (game_installed(game) || chosen_installed) {
         const bool classic = selected_game >= (int)PKGI_FIRST && pkgi_games[selected_game - PKGI_FIRST].platform != PKGI_PS3;
         panel(282, y, 200, 34, 0x2fbf71ff, 0x1e9e57ff);
         tri(300, y + 10, 300, y + 24, 314, y + 17, WHITE);
@@ -1739,7 +1739,7 @@ static void details(void)
               queued ? "X  Acompanhar download" : "X  Adicionar à fila");
     } else {
         action_button(282, y, 150, game);
-        label(446, y + 6, 14, MUTED, "Áudio/legendas e licença não verificados");
+        label(446, y + 6, 14, MUTED, "Use apenas conteúdo autorizado");
     }
     if (known_license_error(game)) label(282, 370, 13, WARNING, "Esta edição já apresentou erro de licença.");
     label(282, 391, 14, LAVENDER, favorites[selected_game] ?
@@ -2196,10 +2196,9 @@ static void platform_tabs(void)
             if (!catalog[i].id) continue;
             unsigned p = local_platform(i);
             for (unsigned mode = 0; mode < 2; ++mode) {
-                if (!local_catalog_entry(i, mode != 0)) continue;
+                if (!local_catalog_entry(i, mode != 0) || known_license_error(&catalog[i])) continue;
                 ++counts[mode][0][p];
-                if (catalog_visible(true, game_installed(&catalog[i]), *catalog[i].url != 0,
-                                    protected_game(&catalog[i]))) ++counts[mode][1][p];
+                if (preferred_candidate(i)) ++counts[mode][1][p];
             }
         }
         counts_generation = list_generation;
@@ -2426,8 +2425,8 @@ static void content(Transfer state)
         if (tab == HOME || tab == PKGI || tab == SEARCH) {
             label(42, 402, 13, LAVENDER, "L2/R2: consoles | Quadrado: busca | R3: versões");
             label(42, 419, 13, CYAN, available_only ?
-                  "Select: todos os locais | Triângulo: referência" :
-                  "Select: só candidatos | Triângulo: referência");
+                  "Select: catálogo local | Triângulo: referência" :
+                  "Select: seleção sugerida | Triângulo: referência");
         }
         return;
     }
@@ -2662,7 +2661,11 @@ static void next_download(void)
         if (!*catalog[index].url || game_installed(&catalog[index]) || ready_bytes(&catalog[index]) || !installation_slot_free(&catalog[index])) {
             dequeue(0); continue;
         }
-        if (require_consent(index, true)) return;
+        if (known_license_error(&catalog[index])) {
+            diagnostic_record("EDICAO_ERRO_RELATADO", catalog[index].title_id, (Transfer){0});
+            dequeue(0);
+            continue;
+        }
         dequeue(0);
         active_game = (int)index;
         queue_save(false);
@@ -2773,7 +2776,7 @@ static void update_online_cover(Transfer state)
     /* Alvo unico: ficha aberta, item em foco ou um dos 3 cards da
        pagina. Debounce longo (parou de navegar ~1,5 s) para a
        navegacao nunca disputar com rede/disco. */
-    if (frame < cover_next_frame || xmb_reason || license_prompt >= 0 || deferred_game >= 0) return;
+    if (frame < cover_next_frame || xmb_reason || deferred_game >= 0) return;
     int target = selected_game >= (int)PKGI_FIRST ? selected_game
                  : cover_target;
     if (target >= (int)PKGI_FIRST && cover_retry_frame[target] && frame >= cover_retry_frame[target]) {
@@ -2933,18 +2936,6 @@ static void on_input(unsigned primary, unsigned buttons)
         if (buttons & PAD_CTRL_CIRCLE) { deferred_game = -1; *notice = 0; }
         return;
     }
-    if (license_prompt >= 0) {
-        if (buttons & PAD_CTRL_CIRCLE) { license_prompt = -1; license_from_queue = false; }
-        else if (buttons & PAD_CTRL_CROSS) {
-            unsigned i = (unsigned)license_prompt;
-            bool queued = license_from_queue;
-            snprintf(authorized_id[i-PKGI_FIRST], sizeof authorized_id[0], "%s", catalog[i].id);
-            license_prompt = -1; license_from_queue = false;
-            if (queued) next_download();
-            else { selected_game = (int)i; on_input(0, PAD_CTRL_CROSS); }
-        }
-        return;
-    }
     const Transfer state = transfer_snapshot();
     if (xmb_reason) {
         if (buttons & PAD_CTRL_CIRCLE) { xmb_reason = 0; xmb_game = -1; }
@@ -3102,11 +3093,14 @@ static void on_input(unsigned primary, unsigned buttons)
             snprintf(notice, sizeof notice, "Preparando ação; aguardando a capa parar. Círculo cancela.");
             return;
         }
+        if ((buttons & PAD_CTRL_CROSS) && known_license_error(game)) {
+            snprintf(notice, sizeof notice, "Edição com erro de licença relatado. Consulte sua aquisição no XMB.");
+            return;
+        }
         if ((buttons & PAD_CTRL_CROSS) &&
             (game_installed(game) ||
              (chosen_variant() && title_installed(chosen_variant()->id)))) {
             const PkgiGame *chosen = chosen_variant();
-            if (known_license_error(game) && !reported_playable(game) && require_consent((unsigned)selected_game, false)) return;
             if (online_requested >= 0) { cover_attempted[online_requested] = true; cover_cancelled = online_requested; cover_next_frame = frame + 120; transfer_pause(); snprintf(notice, sizeof notice, "Capa pausada. Pressione X novamente para jogar."); }
             else if (busy(state)) snprintf(notice, sizeof notice, "Conclua o download atual antes de jogar.");
             else if (selected_game >= (int)PKGI_FIRST && pkgi_games[selected_game - PKGI_FIRST].platform != PKGI_PS3) { open_xmb_instruction(2, selected_game); }
@@ -3116,11 +3110,14 @@ static void on_input(unsigned primary, unsigned buttons)
         }
         if (buttons & PAD_CTRL_CROSS) {
             const PkgiGame *chosen = chosen_variant();
-            if (chosen && !ready_bytes(game) && !edition_confirmed((unsigned)selected_game)) apply_variant(chosen);
+            if (chosen && !ready_bytes(game)) apply_variant(chosen);
             game = &catalog[selected_game];
         }
+        if ((buttons & PAD_CTRL_CROSS) && known_license_error(game)) {
+            snprintf(notice, sizeof notice, "Edição com erro de licença relatado. Nenhum download iniciado.");
+            return;
+        }
         if ((buttons & PAD_CTRL_CROSS) && ready_bytes(game)) {
-            if (require_consent((unsigned)selected_game, false)) return;
             if (online_requested >= 0) { cover_attempted[online_requested] = true; cover_cancelled = online_requested; cover_next_frame = frame + 120; transfer_pause(); snprintf(notice, sizeof notice, "Capa pausada. Pressione X novamente para instalar."); }
             else if (busy(state) || importing)
                 snprintf(notice, sizeof notice, "Aguarde a operação atual para preparar o PKG.");
@@ -3158,7 +3155,6 @@ static void on_input(unsigned primary, unsigned buttons)
             favorites_io(true);
         }
         if ((buttons & PAD_CTRL_CROSS) && !game_installed(game) && !ready_bytes(game)) {
-            if (require_consent((unsigned)selected_game, false)) return;
             if (importing) {
                 snprintf(notice, sizeof notice, "Aguarde a importação da biblioteca.");
                 return;
@@ -3361,6 +3357,9 @@ static void on_input(unsigned primary, unsigned buttons)
             else if (!busy(state)) change_page(CLEANUP);
         } else if (buttons & PAD_CTRL_CROSS) {
             if (active_game < 0) next_download();
+            else if (known_license_error(&catalog[active_game])) {
+                snprintf(notice, sizeof notice, "Edição com erro relatado. Pacote preservado.");
+            }
             else if (state.state == EXPORTED) { open_xmb_instruction(1, active_game); }
             else if (state.state == COMPLETE || (state.state == FAILED && ready_bytes(&catalog[active_game]))) {
                 if (transfer_export(&catalog[active_game])) auto_install_prompt = active_game;
@@ -3441,7 +3440,7 @@ int main(void)
     FILE *welcome = NULL;
     const int video = tiny3d_Init(1024 * 1024);
     if (video < 0) return 1;
-    boot_log("PS3 BOLADAO 0.6.6-preview boot (log em buffer)");
+    boot_log("PS3 BOLADAO 0.6.7-preview boot (log em buffer)");
     boot_log("etapa 0 video: tiny3d_Init=%d", video);
     if (!boot_progress_to(0, 0, 1, "Ligando o vídeo")) goto shutdown;
     if (!boot_progress_to(0, 1, 1, "Vídeo pronto")) goto shutdown;
@@ -3645,20 +3644,7 @@ int main(void)
             hx = hint(hx, 459, BTN_CIRCLE, "Voltar");
             hint(hx, 459, BTN_START, "Sair");
         }
-        if (license_prompt >= 0) {
-            const Game *game = &catalog[license_prompt];
-            panel(72, 112, 704, 290, CYAN, 0x2b3d5cff);
-            panel(76, 116, 696, 282, 0x141f3aff, 0x10172eff);
-            label(96, 133, 22, WHITE, "Confirmar edição e autorização");
-            wrap(96, 172, 17, 60, game->name);
-            label(96, 220, 15, CYAN, game->title_id);
-            label(96, 244, 15, MUTED, known_license_error(game) ?
-                "Esta edição já apresentou erro de licença." : "Pacote da biblioteca local; licença não verificada.");
-            label(96, 270, 15, WHITE, "Continue somente se possui licença válida desta edição.");
-            label(96, 300, 14, MUTED, "O PS3 continuará verificando a licença. Nenhuma será alterada.");
-            int hx = hint(96, 358, BTN_X, "Tenho licença e continuar");
-            hint(hx, 358, BTN_CIRCLE, "Cancelar");
-        } else if (xmb_reason) {
+        if (xmb_reason) {
             panel(72, 112, 704, 290, CYAN, 0x2b3d5cff);
             panel(76, 116, 696, 282, 0x141f3aff, 0x10172eff);
             label(96, 132, 23, WHITE, xmb_reason == 1 ? "Instalar pelo menu do PS3" : "Jogar pelo menu do PS3");

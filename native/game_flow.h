@@ -22,10 +22,19 @@ static inline const char *flow_label(GameFlow flow)
         default: return "CONSULTA";
     }
 }
-/* A confirmação da edição local não substitui a validação de licença do PS3. */
-static inline bool flow_needs_confirmation(bool local_pkgi, bool edition_confirmed)
+/* Os IDs são relatos desta instalação, não uma regra universal de licença.
+   O filtro não altera o PKG, o entitlement nem a validação feita pelo PS3. */
+static inline bool reported_license_failure(const char *id)
 {
-    return local_pkgi && !edition_confirmed;
+    return id && (!strcmp(id, "NPUB30825") || !strcmp(id, "NPUB30702"));
+}
+/* Indicação do catálogo local é um sinal de seleção, NÃO licença válida. */
+static inline bool selection_candidate(bool local_pkgi, bool catalog_hint,
+                                       bool installed, bool downloadable,
+                                       bool protected_title, bool known_failure)
+{
+    return !known_failure && (installed ||
+        (downloadable && !protected_title && (!local_pkgi || catalog_hint)));
 }
 /* Filtro de apresentação, jamais autorização para baixar. O catálogo
    completo inclui itens sem pacote; o modo disponíveis é voluntário. */

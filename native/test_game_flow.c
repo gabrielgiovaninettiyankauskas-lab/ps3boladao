@@ -1,10 +1,16 @@
 #include "game_flow.h"
 #include <assert.h>
 int main(void) {
-    assert(flow_needs_confirmation(true,false));
-    assert(!flow_needs_confirmation(true,true));
-    assert(!flow_needs_confirmation(false,false));
-    /* Nenhuma confirmação muda a detecção de instalação ou o estado do pacote. */
+    assert(reported_license_failure("NPUB30825"));
+    assert(reported_license_failure("NPUB30702"));
+    assert(!reported_license_failure("NPUB31470"));
+    assert(!reported_license_failure(NULL));
+    assert(!selection_candidate(true,true,false,true,false,true));
+    assert(!selection_candidate(true,false,false,true,false,false));
+    assert(selection_candidate(true,true,false,true,false,false));
+    assert(selection_candidate(true,false,true,false,false,false));
+    assert(selection_candidate(false,false,false,true,false,false));
+    assert(!selection_candidate(false,false,false,true,true,false));
     assert(game_flow(false,true,true,false) == FLOW_INSTALL);
     assert(game_flow(true,true,true,true) == FLOW_PLAY);
     assert(game_flow(false,true,true,false) == FLOW_INSTALL);
