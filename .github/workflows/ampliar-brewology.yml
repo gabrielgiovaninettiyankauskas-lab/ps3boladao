@@ -1,0 +1,30 @@
+name: Validar novos jogos Brewology
+on:
+  push:
+    branches: [ampliar-brewology]
+    paths: ['.github/workflows/ampliar-brewology.yml', 'scripts/import-brewology.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  catalogo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verificar bytes e deduplicar
+        run: |
+          python3 scripts/import-brewology.py
+          python3 native/validar_catalogo.py native/catalogo-inicial.json
+          npm run build
+          npm test
+      - name: Salvar catálogo validado na branch
+        run: |
+          git add native/catalogo-inicial.json
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Expande catálogo com pacotes Brewology verificados'
+          git push origin HEAD:ampliar-brewology
