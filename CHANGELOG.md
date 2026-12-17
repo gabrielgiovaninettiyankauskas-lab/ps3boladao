@@ -1,3 +1,6 @@
+## 0.6.0 (prévia)
+- Catálogo informativo público multigeração, contagem de fichas, acesso à ficha de pacote correspondente.
+
 ## 0.5.9 (prévia)
 - Abas PS1/PS2/PS3, contagens, deduplicação por geração e importação local de catálogos autorizados.
 - Capas com proporção corrigida, PNG local e espera de rede reduzida; preservação do fluxo 0.5.8.

@@ -1,4 +1,5 @@
 """Refresh the metadata-only PS3 bibliography from the Wikidata platform report."""
+import argparse
 import json
 import re
 from html.parser import HTMLParser
@@ -42,8 +43,8 @@ class Report(HTMLParser):
             self.active = None
 
 
-def main():
-    req = Request(REPORT, headers={"User-Agent": "PS3BoladaoCatalog/1.0 (https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao)"})
+def refresh(report_url, output):
+    req = Request(report_url, headers={"User-Agent": "PS3BoladaoCatalog/1.0 (https://github.com/gabrielgiovaninettiyankauskas-lab/ps3boladao)"})
     with urlopen(req, timeout=30) as response:
         html = response.read(16 * 1024 * 1024 + 1)
     if len(html) > 16 * 1024 * 1024:
@@ -53,10 +54,21 @@ def main():
     if not 500 <= len(report.items) <= 10000:
         raise ValueError(f"Quantidade inesperada de registros: {len(report.items)}")
     rows = [{"id": id_, "name": title} for id_, title in sorted(report.items.items(), key=lambda pair: (pair[1].casefold(), pair[0]))]
-    temporary = OUTPUT.with_suffix(".tmp")
-    temporary.write_text(json.dumps({"schema": 1, "source": REPORT, "license": "CC0-1.0", "items": rows}, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
-    temporary.replace(OUTPUT)
-    print(f"{len(rows)} registros informativos do Wikidata")
+    temporary = output.with_suffix(".tmp")
+    temporary.write_text(json.dumps({"schema": 1, "source": report_url, "license": "CC0-1.0", "items": rows}, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
+    temporary.replace(output)
+    print(f"{len(rows)} registros informativos do Wikidata: {output.name}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--retro", action="store_true")
+    args = parser.parse_args()
+    if args.retro:
+        for suffix, filename in (("PlayStation", "catalogo-ps1.json"), ("PlayStation_2", "catalogo-ps2.json")):
+            refresh(REPORT.rsplit("/", 1)[0] + "/" + suffix, OUTPUT.parent / filename)
+    else:
+        refresh(REPORT, OUTPUT)
 
 
 if __name__ == "__main__":

@@ -20,11 +20,18 @@ def assets(build, package):
     # catalog.h fica vazio; a vitrine vem do catalogo lido no console.
     (build / 'catalog.h').write_text('', encoding='utf-8')
     literal = lambda value: json.dumps(value, ensure_ascii=False)
-    commercial = json.loads((ROOT.parent / 'site/catalogo-comercial.json').read_text(encoding='utf-8'))
-    entries = [
-        '{' + literal(item['id']) + ',' + literal(item['name']) + '}'
-        for item in commercial['items']
-    ]
+    entries = []
+    for platform, filename in ((1, 'catalogo-ps1.json'), (2, 'catalogo-ps2.json'), (3, 'catalogo-comercial.json')):
+        data = json.loads((ROOT.parent / 'site' / filename).read_text(encoding='utf-8'))
+        if data.get('license') != 'CC0-1.0' or data.get('schema') != 1 or not 500 <= len(data['items']) <= 10000:
+            raise ValueError(f'Invalid public metadata: {filename}')
+        seen = set()
+        for item in data['items']:
+            key = ' '.join(item['name'].casefold().split())
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            entries.append('{' + literal(item['id']) + ',' + literal(item['name']) + ',' + str(platform) + '}')
     (build / 'commercial.h').write_text(',\n'.join(entries), encoding='utf-8')
     covers = package / 'USRDIR/covers'
     covers.mkdir(exist_ok=True)
@@ -128,7 +135,7 @@ def main():
     run(bin_dir / ('make_self_npdrm' + exe), elf, package / 'USRDIR/EBOOT.BIN', CONTENT_ID)
     sfo = ElementTree.parse(bin_dir / 'sfo.xml')
     for field in ('APP_VER', 'VERSION'):
-        sfo.find(f"value[@name='{field}']").text = '04.19'
+        sfo.find(f"value[@name='{field}']").text = '04.20'
     template = build / 'sfo.xml'
     sfo.write(template, encoding='utf-8', xml_declaration=True)
     run(bin_dir / ('sfo' + exe), '--title', 'PS3 BOLADÃO', '--appid', TITLE_ID,
