@@ -1,0 +1,79 @@
+name: Empacotar prévia 0.6.2
+on:
+  push:
+    branches: [previa-062]
+    paths: ['.github/workflows/previa-062.yml', 'native/**', 'scripts/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: previa-062
+jobs:
+  testes:
+    if: github.ref == 'refs/heads/previa-062'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: |
+          python3 scripts/gamedb.py
+          npm run build
+          npm test
+          python3 native/validar_catalogo.py native/catalogo-inicial.json
+          mkdir -p "$RUNNER_TEMP/pkgi-test"
+          cc -std=c17 -Wall -Wextra -Werror native/test_pkgi.c native/pkgi.c native/library.c -o "$RUNNER_TEMP/pkgi-reader"
+          "$RUNNER_TEMP/pkgi-reader" "$RUNNER_TEMP/pkgi-test"
+          cc -std=c17 -Wall -Wextra -Werror native/test_search.c -o "$RUNNER_TEMP/search-test" && "$RUNNER_TEMP/search-test"
+          cc -std=c17 -Wall -Wextra -Werror native/test_search_mode.c -o "$RUNNER_TEMP/search-mode-test" && "$RUNNER_TEMP/search-mode-test"
+          cc -std=c17 -Wall -Wextra -Werror native/test_cover_url.c -o "$RUNNER_TEMP/cover-url-test" && "$RUNNER_TEMP/cover-url-test"
+          cc -std=c17 -Wall -Wextra -Werror native/test_text.c -o "$RUNNER_TEMP/text-test" && "$RUNNER_TEMP/text-test"
+          cc -std=c17 -Wall -Wextra -Werror native/test_boot.c -o "$RUNNER_TEMP/boot-test"
+          "$RUNNER_TEMP/boot-test"
+          cc -std=c17 -Wall -Wextra -Werror native/test_pkg_layout.c -o "$RUNNER_TEMP/pkg-test"
+          "$RUNNER_TEMP/pkg-test"
+          cc -std=c17 -Wall -Wextra -Werror native/test_library.c native/library.c -o "$RUNNER_TEMP/library-test"
+          "$RUNNER_TEMP/library-test" "$RUNNER_TEMP/pessoal.tsv" dist/bibliotecas/brewology.tsv dist/bibliotecas/ps3-world.tsv dist/bibliotecas/brewology-v2.json dist/bibliotecas/ps3-world.json
+  package:
+    needs: testes
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Compilar e inspecionar
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'ps3dk.zip'
+          $sdk = Join-Path $env:RUNNER_TEMP 'ps3dk'
+          Invoke-WebRequest 'https://github.com/FirebirdTA01/PS3DK/releases/download/v0.38.31/ps3-sdk-v0.38.31-windows-x86_64.zip' -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'd1de73f3e28d2d077ebb3355d17fc75190e37d79bbc32a0320720120da9d8489') { throw 'Hash incorreto do SDK' }
+          New-Item $sdk -ItemType Directory | Out-Null
+          tar -xf $zip -C $sdk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PS3_SDK_PATH = Join-Path $sdk 'ps3-sdk-v0.38.31-windows-x86_64'
+          python -m pip install --disable-pip-version-check Pillow==12.3.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/gamedb.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/import-wikidata.py --retro
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python native/build.py $env:PS3_SDK_PATH --output release-out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/package-preview.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Disponibilizar artefatos para homologação
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: PS3_BOLADAO_0_6_2
+          path: |
+            release-out/PS3_BOLADAO_0_6_2_preview.pkg
+            release-out/PS3_BOLADAO_0_6_2_preview.sha256
+            release-out/PS3_BOLADAO_0_6_2_COMPLETO.zip
+          if-no-files-found: error

@@ -60,6 +60,9 @@ int main(void)
     next = 1;
     assert(boladao_cover_next(out, sizeof out, &next, "Far Cry 3", "NPUB31188", "USA"));
     assert(next == 2 && !strcmp(out, "https://art.gametdb.com/ps3/cover/US/BLUS30687.jpg"));
+    next = 1;
+    assert(boladao_cover_next_mapped(out, sizeof out, &next, "Jogo exemplo", "NPUB12345", "USA", "BLUS12345"));
+    assert(next == 2 && !strcmp(out, "https://art.gametdb.com/ps3/cover/US/BLUS12345.jpg"));
     puts("cover url: ok");
     return 0;
 }

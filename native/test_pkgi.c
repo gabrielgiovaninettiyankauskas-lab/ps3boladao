@@ -265,4 +265,18 @@ int main(int argc, char **argv)
     assert(diag.files & (1u << 3));
     remove(classic);
     remove(path);
+    /* 0.6.2: sem marcador no nome, códigos digitais de clássicos
+       não devem ser classificados todos como PS3. Nenhum vira candidato. */
+    remove(games_path); remove(dbformat_path);
+    snprintf(path, sizeof path, "%s/pkgi.txt", argv[1]);
+    file = fopen(path, "wb"); assert(file);
+    fputs("UP0001-NPUJ12345_00-0000000000000000,1,Exemplo Um,desc,,https://example.org/1.pkg,175,\n"
+          "UP0001-NPUD12345_00-0000000000000000,1,Exemplo Dois,desc,,https://example.org/2.pkg,175,\n"
+          "UP0001-NPUB12345_00-0000000000000000,1,Exemplo Tres,desc,,https://example.org/3.pkg,175,\n", file);
+    assert(fclose(file) == 0);
+    assert(pkgi_read(argv[1], games, &truncated) == 3);
+    assert(games[0].platform == PKGI_PS1 && games[1].platform == PKGI_PS2 && games[2].platform == PKGI_PS3);
+    for (unsigned i=0;i<3;++i) assert(!pkgi_no_rap_candidate(&games[i]));
+    remove(path);
+    return 0;
 }

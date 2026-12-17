@@ -262,7 +262,7 @@ static bool non_game_name(const char *name)
     return false;
 }
 
-/* Marcadores explícitos, nunca deduz plataforma de um TITLE ID. */
+/* Marcadores explícitos; na falta deles, usa categoria digital documentada. */
 static unsigned platform_marker(const char *name)
 {
     char norm[160];
@@ -457,7 +457,16 @@ static bool game_row(char **fields, unsigned count, const Format *format,
                            (named_platform && named_platform != file_platform)))) {
         ++stats->rej_filtered; return false;
     }
-    platform = file_platform ? file_platform : platform ? platform : named_platform ? named_platform : PKGI_PS3;
+    /* NP?C/NP?D são clássicos PS2; NP?E/F/I/J são clássicos PS1.
+       O identificador só classifica a plataforma, nunca comprova instalação.
+       Fonte: PS3 Developer Wiki, TITLE ID for Digital Media. */
+    unsigned id_platform = 0;
+    if (title_id[0] == 'N' && title_id[1] == 'P' && strchr("AEHJKU", title_id[2])) {
+        if (strchr("CD", title_id[3])) id_platform = PKGI_PS2;
+        else if (strchr("EFIJ", title_id[3])) id_platform = PKGI_PS1;
+    }
+    platform = file_platform ? file_platform : platform ? platform :
+               named_platform ? named_platform : id_platform ? id_platform : PKGI_PS3;
 
     *game = (PkgiGame){0};
     game->platform = (unsigned char)platform;

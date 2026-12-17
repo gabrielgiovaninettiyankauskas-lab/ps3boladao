@@ -1,0 +1,7 @@
+# 0.6.2 — correção da experiência no PS3 físico
+Relato da 0.6.1: PS1/PS2 com zero na página PKGi, 406 candidatos PS3, capas ausentes, navegação difícil. O número anterior contava apenas candidatos, não os metadados de todas as plataformas. Não é evidência de que os demais títulos tenham pacote jogável.
+- Abre diretamente Biblioteca de jogos (fichas públicas PS1/PS2/PS3) e Select alterna para Disponíveis. PKGi mostra candidatos/total e Select filtra os candidatos. Entradas de consulta não exibem botão Baixar. Não foram fornecidos novos pacotes comerciais ou novas autorizações.
+- Os 12 PKGs de fontes públicas já catalogados são montados em memória a partir dos snapshots no PKG; preserva cópias locais e evita substituir entradas. HOME/Disponíveis combina candidatos PKGi, instalados correspondentes e fontes importadas.
+- Navegação: cima/baixo nas listas; esquerda/direita pagina fichas; Quadrado abre pesquisa; L2/R2 troca console; repetição ao segurar setas. O usuário pode pesquisar até 40 caracteres.
+- Capas: corrige bloqueio por jogo instalado em foco; debounce reduzido; falhas temporárias não bloqueiam por 7 dias. GameDB acrescenta fallback de ID de disco por correspondência exata de título. Cache anterior válido preservado. Não garante imagem para todos os jogos ou fichas sem pacote.
+- Sem alterações no firmware, saves ou outros jogos. Mecanismo de download/instalação preservado. Verificação física pendente.

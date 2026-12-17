@@ -68,10 +68,10 @@ static inline const char *boladao_cover_disc_id(const char *name,
 
 /* Monta a URL da etapa; false quando a etapa nao existe para o jogo
    (sem ID de disco conhecido) e a cadeia deve parar. */
-static inline bool boladao_cover_url(char *out, size_t capacity,
+static inline bool boladao_cover_url_mapped(char *out, size_t capacity,
                                      unsigned stage, const char *name,
                                      const char *title_id,
-                                     const char *region)
+                                     const char *region, const char *mapped)
 {
     if (!out || !capacity || !title_id || !*title_id ||
         stage >= BOLADAO_COVER_STAGES)
@@ -80,7 +80,7 @@ static inline bool boladao_cover_url(char *out, size_t capacity,
        HTTPS US; 2 ID disco HTTPS idioma; 3 ID disco HTTPS US;
        4 ID catalogo HTTP; 5 ID disco HTTP. A variante US cobre
        catalogos EUR cuja capa so existe na pasta US do GameTDB. */
-    const char *disc = boladao_cover_disc_id(name, region);
+    const char *disc = mapped && *mapped ? mapped : boladao_cover_disc_id(name, region);
     const char *id = (stage == 2 || stage == 3 || stage == 5) ? disc : title_id;
     if (!id || !*id) return false;
     if (id == disc && !strcmp(id, title_id)) return false;
@@ -92,6 +92,26 @@ static inline bool boladao_cover_url(char *out, size_t capacity,
                                  "%s://art.gametdb.com/ps3/cover/%s/%s.jpg",
                                  scheme, lang, id);
     return written > 0 && (size_t)written < capacity;
+}
+
+static inline bool boladao_cover_url(char *out, size_t capacity,
+                                      unsigned stage, const char *name, const char *title_id,
+                                      const char *region)
+{
+    return boladao_cover_url_mapped(out, capacity, stage, name, title_id, region, NULL);
+}
+
+static inline bool boladao_cover_next_mapped(char *out, size_t capacity,
+                                            unsigned *stage, const char *name,
+                                            const char *title_id, const char *region,
+                                            const char *mapped)
+{
+    while (*stage < BOLADAO_COVER_STAGES) {
+        if (boladao_cover_url_mapped(out, capacity, *stage, name, title_id, region, mapped))
+            return true;
+        ++*stage;
+    }
+    return false;
 }
 
 static inline bool boladao_cover_next(char *out, size_t capacity,

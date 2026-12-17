@@ -55,6 +55,28 @@ def assets(build, package):
             entries.append('{' + literal(serial) + ',' + literal(name) + ',' + str(platform) + '}')
         print(f'PS{platform}: {len(seen)} fichas únicas por título normalizado')
     (build / 'commercial.h').write_text(',\n'.join(entries), encoding='utf-8')
+    # Exact title -> disc ID candidates from GameDB (no fuzzy matches).
+    maps = {}
+    for item in database['platforms']['PS3']:
+        key = ''.join(c for c in name_key(item['name']) if c.isascii())
+        if not key or len(key) >= 96: continue
+        us = next((v.replace('-','') for v in item['serials'] if re.fullmatch(r'B[LC]US-[0-9]{5}', v)), '')
+        eu = next((v.replace('-','') for v in item['serials'] if re.fullmatch(r'B[LC]ES-[0-9]{5}', v)), '')
+        if us or eu:
+            if key in maps and maps[key] != (us,eu): maps[key] = ('','')
+            else: maps[key] = (us,eu)
+    (build / 'cover-map.h').write_text(',\n'.join(
+        '{'+literal(key)+','+literal(us)+','+literal(eu)+'}'
+        for key,(us,eu) in sorted(maps.items()) if us or eu), encoding='utf8')
+    # Compact verified catalog snapshots, read-only on first launch.
+    initial = json.loads((ROOT / 'catalogo-inicial.json').read_text(encoding='utf8'))
+    for source, label, host in ((1,'Brewology','store.brewology.com'),(2,'PS3 World','ps3.world')):
+        items = [dict(id=i['id'],title_id=i['title_id'],name=i['name'],
+                      download_url=i['download_url'],download_size_bytes=i['download_size_bytes'],
+                      region='ALL',sha256=i['sha256']) for i in initial['items']
+                 if i['source_url'].split('/')[2] == host]
+        (package / 'USRDIR' / f'catalogo-padrao-{source}.json').write_text(
+            json.dumps(dict(schema=1,library=label,items=items),ensure_ascii=False),encoding='utf8')
     covers = package / 'USRDIR/covers'
     covers.mkdir(exist_ok=True)
     for stale in covers.glob('*.argb'):
@@ -157,7 +179,7 @@ def main():
     run(bin_dir / ('make_self_npdrm' + exe), elf, package / 'USRDIR/EBOOT.BIN', CONTENT_ID)
     sfo = ElementTree.parse(bin_dir / 'sfo.xml')
     for field in ('APP_VER', 'VERSION'):
-        sfo.find(f"value[@name='{field}']").text = '04.21'
+        sfo.find(f"value[@name='{field}']").text = '04.22'
     template = build / 'sfo.xml'
     sfo.write(template, encoding='utf-8', xml_declaration=True)
     run(bin_dir / ('sfo' + exe), '--title', 'PS3 BOLADÃO', '--appid', TITLE_ID,
