@@ -26,8 +26,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          run=50142908464
-          expected=aeb7b498bb256db96bb95f5c2bb544f3ce719030
+          run=50143165973
+          expected=84cac308284dcc147eef487cb73b071e63f0172f
           actual=$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)
           test "$actual" = "$expected"
           for i in $(seq 1 100); do
