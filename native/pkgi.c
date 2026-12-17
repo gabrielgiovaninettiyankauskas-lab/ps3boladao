@@ -436,6 +436,13 @@ static bool game_row(char **fields, unsigned count, const Format *format,
         for (unsigned i = 0; i < sizeof state / sizeof *state; ++i) {
             const size_t total_len = strlen(game->name), n = strlen(state[i]);
             if (total_len > n && !strcasecmp(game->name + total_len - n, state[i])) {
+                /* A ausencia do RAP por si so nao prova que o jogo seja livre.
+                   So aceitamos a indicacao explicita e sem campo contraditorio. */
+                if (!strcasecmp(state[i], " - RAP not Required") &&
+                    format->map[LICENSE] >= 0 &&
+                    (unsigned)format->map[LICENSE] < count &&
+                    !*field(fields, count, format->map[LICENSE]))
+                    game->no_rap_declared = true;
                 game->name[total_len - n] = 0;
                 break;
             }
@@ -640,6 +647,8 @@ static int preference(const PkgiGame *a, const PkgiGame *b)
 {
     /* Melhor versao: instalavel em portugues, instalavel em ingles,
        portugues (exige licenca), ingles, outra lingua por ultimo. */
+    if (pkgi_no_rap_candidate(a) != pkgi_no_rap_candidate(b))
+        return pkgi_no_rap_candidate(a) ? -1 : 1;
     const int rank_a = *a->url ? (a->lang == PKGI_LANG_PT ? 0 :
                                   a->lang == PKGI_LANG_EN ? 1 : 2)
                                : (a->lang == PKGI_LANG_PT ? 3 :
