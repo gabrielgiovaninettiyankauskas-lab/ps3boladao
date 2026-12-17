@@ -170,3 +170,7 @@
 ## 0.6.8 (prévia)
 - Preparação automática do PKG, atalho de instalação nativa opcional e foco no jogo instalado ao reabrir.
 - Mantém os catálogos e as proteções da 0.6.7. Teste físico pendente.
+
+## 0.6.9 (prévia)
+- Corrige callback de saída e espera sem limite do RSX; desativa atalho experimental até validação física.
+- Preserva PKGs e cataloga diagnóstico de encerramento.

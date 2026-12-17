@@ -229,6 +229,11 @@ static void *fpshader_list[] = {
 
 static volatile int tiny3d_drawing_status = 0;
 static volatile int tiny3d_menu_open = 0;
+static volatile int tiny3d_exit_requested = 0;
+static int tiny3d_shutdown_ok = 1;
+
+int tiny3d_ExitRequested(void) { return tiny3d_exit_requested; }
+int tiny3d_ShutdownOK(void) { return tiny3d_shutdown_ok; }
 
 
 static void tiny3d_callback(u64 status,	u64 param, void * userdata)
@@ -236,9 +241,8 @@ static void tiny3d_callback(u64 status,	u64 param, void * userdata)
     switch (status) {
         case EVENT_REQUEST_EXITAPP:
 
-            sysUtilUnregisterCallback(EVENT_SLOT3);
-            exit(0);
-            //sysProcessExit(1);
+            /* Boladão owns the shutdown; never exit from a graphics callback. */
+            tiny3d_exit_requested = 1;
             break;
         case EVENT_DRAWING_BEGIN:
             tiny3d_drawing_status = 1;
@@ -267,12 +271,22 @@ void tiny3d_Exit(void)
 
     if(!inited) return;
 
-    gcmSetWaitFlip((gcmContextData *) context);
-    rsxtiny_SetReferenceCommand(context, 1);
-	rsxtiny_FlushBuffer(context);
-
-	gcmControlRegister volatile *ctrl = gcmGetControlRegister();
-	while(ctrl->ref != 1) usleep(30);
+    /* flip() already queues a wait; use one fence after the pending commands.
+       A bounded wait avoids an endless exit if video has been suspended. */
+    const u32 fence = 0x424f4c39;
+    sysUtilUnregisterCallback(EVENT_SLOT3);
+    tiny3d_shutdown_ok = 0;
+    if (context) {
+        gcmControlRegister volatile *ctrl = gcmGetControlRegister();
+        if (ctrl) {
+            rsxtiny_SetReferenceCommand(context, fence);
+            rsxtiny_FlushBuffer(context);
+            for (unsigned i = 0; i < 10000; ++i) {
+                if (ctrl->ref == fence) { tiny3d_shutdown_ok = 1; break; }
+                usleep(200);
+            }
+        }
+    }
 
 
     //free(tiny_host_addr);
@@ -336,6 +350,8 @@ int tiny3d_Init(u32 vertex_buff_size)
     if(inited) return TINY3D_CANNOTINIT;
 
     inited = 1;
+    tiny3d_exit_requested = 0;
+    tiny3d_shutdown_ok = 1;
 
     if(vertex_buff_size <= 1024*1024) vertex_buff_size = 1024*1024;
 
@@ -1120,6 +1136,7 @@ void tiny3d_Flip()
     setupRenderTarget(Video_currentBuffer);
 
     sysUtilCheckCallback();
+    if (tiny3d_exit_requested) return;
 
     set_shader_context(-1);
 

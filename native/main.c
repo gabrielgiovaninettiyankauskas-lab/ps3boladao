@@ -170,7 +170,7 @@ static bool platform_focus, available_only = true;
 static const char *installed_variant_id[PKGI_LIMIT];
 static void index_installed_variants(void);
 static int installed_after_handoff = -1;
-static bool xmb_direct_failed;
+static bool xmb_wait_system;
 static int xmb_reason; /* 1: instalar, 2: jogar clássico */
 static int xmb_game = -1;
 static char xmb_pkg_path[160];
@@ -531,6 +531,7 @@ static void boot_log(const char *format, ...)
 static void boot_log_open(void)
 {
     mkdir(APP_DATA, 0777); /* tolera ja existir; erro ignorado */
+    rename(APP_DATA "/boot.log", APP_DATA "/boot.previous.log");
     boot_log_file = fopen(APP_DATA "/boot.log", "wb");
     if (!boot_log_file) return;
     if (boot_log_buffered)
@@ -800,7 +801,7 @@ static void boot_header(void)
 {
     label_center(424, 58, 46, WHITE, "PS3 BOLADÃO");
     label_center(424, 112, 17, MUTED, "Seu PS3. Um novo nível.");
-    label(758, 34, 13, MUTED, "0.6.8");
+    label(758, 34, 13, MUTED, "0.6.9");
     panel(374, 140, 100, 2, CYAN, CYAN);
 }
 
@@ -838,7 +839,7 @@ static void draw_boot_screen(unsigned stage, unsigned percent, const char *detai
 static int boot_poll(void)
 {
     cellSysutilCheckCallback();
-    if (quit) return 1;
+    if (quit || tiny3d_ExitRequested()) { quit = true; return 1; }
     if (!pad_ready) return 0;
     padData input = {0};
     if (ioPadGetData(0, &input) != 0 || input.len <= PAD_BUTTON_OFFSET_DIGITAL2)
@@ -1373,7 +1374,7 @@ static void nav(void)
         label(624, 42, 15, cpu_temp >= 75 || rsx_temp >= 75 ? WARNING : MUTED, temps);
     } else
         label(624, 42, 13, MUTED, "CPU/RSX: sem leitura");
-    label(758, 68, 13, MUTED, "0.6.8");
+    label(758, 68, 13, MUTED, "0.6.9");
 }
 
 static bool busy(Transfer state);
@@ -2930,7 +2931,7 @@ static void edit_source(unsigned source)
 
 static void open_xmb_instruction(int reason, int game)
 {
-    xmb_reason = reason; xmb_game = game; xmb_direct_failed = false;
+    xmb_reason = reason; xmb_game = game; xmb_wait_system = false;
     if (reason == 1 && game >= 0)
         export_path(xmb_pkg_path, sizeof xmb_pkg_path, &catalog[game]);
 }
@@ -2959,17 +2960,12 @@ static void on_input(unsigned primary, unsigned buttons)
             } else {
                 if (xmb_reason == 1 && xmb_game >= 0) {
                     const Game *game = &catalog[xmb_game];
-                    if (buttons & PAD_CTRL_CROSS) {
-                        if (!request_native_installer(game)) {
-                            xmb_direct_failed = true;
-                            return;
-                        }
-                        diagnostic_record("INSTALADOR_SOLICITADO", game->title_id, (Transfer){0});
-                    }
                     diagnostic_handoff(game->title_id);
                 }
                 else if (xmb_game >= 0) diagnostic_record("JOGAR_XMB", catalog[xmb_game].title_id, (Transfer){0});
-                quit = true;
+                /* Use the official PS-button exit flow. Do not run a local
+                   webMAN request or force the process to exit from this modal. */
+                xmb_wait_system = true;
             }
         }
         return;
@@ -3456,7 +3452,7 @@ int main(void)
     FILE *welcome = NULL;
     const int video = tiny3d_Init(1024 * 1024);
     if (video < 0) return 1;
-    boot_log("PS3 BOLADAO 0.6.8-preview boot (log em buffer)");
+    boot_log("PS3 BOLADAO 0.6.9-preview boot (log em buffer)");
     boot_log("etapa 0 video: tiny3d_Init=%d", video);
     if (!boot_progress_to(0, 0, 1, "Ligando o vídeo")) goto shutdown;
     if (!boot_progress_to(0, 1, 1, "Vídeo pronto")) goto shutdown;
@@ -3600,6 +3596,7 @@ int main(void)
     unsigned last_primary = 0, last_buttons = 0, repeat_frame = 0;
     while (!quit) {
         cellSysutilCheckCallback();
+        if (quit || tiny3d_ExitRequested()) { quit = true; break; }
         if (frame % 60 == 0) loaded_storage = storage_free(&free_bytes);
         padData data = {0};
         if (ioPadGetData(0, &data) == 0 && data.len > 0) {
@@ -3621,6 +3618,7 @@ int main(void)
             on_input(edges, buttons & ~last_buttons);
             last_primary = primary; last_buttons = buttons;
         }
+        if (quit || tiny3d_ExitRequested()) { quit = true; break; }
         Transfer state = transfer_snapshot();
         diagnostic_transfer(state);
         update_online_cover(state);
@@ -3686,15 +3684,15 @@ int main(void)
                 label(96, 219, 15, WHITE, "Instalar arquivos PKG > Armazenamento interno");
                 wrap(96, 243, 15, 62, strrchr(file, '/') + 1);
                 label(96, 294, 14, MUTED, "Confirme no PS3. Reabra o Boladão para jogar.");
-                label(96, 320, 13, xmb_direct_failed ? WARNING : MUTED, xmb_direct_failed ?
-                      "Atalho indisponível. Use Quadrado para instalar manualmente." :
-                      "X: atalho experimental via webMAN (se disponível).");
+                label(96, 320, 13, xmb_wait_system ? CYAN : MUTED, xmb_wait_system ?
+                      "Agora aperte PS no controle > Sair do jogo." :
+                      "X: salvar a etapa. Depois use o botão PS para sair.");
             } else {
                 label(96, 220, 16, WHITE, "Abra o título instalado dentro da coluna Jogo.");
                 label(96, 260, 15, MUTED, "A licença é validada pelo próprio PS3.");
+                if (xmb_wait_system) label(96, 320, 14, CYAN, "Agora aperte PS > Sair do jogo.");
             }
-            int hx = hint(96, 358, BTN_X, xmb_reason == 1 ? "Instalar" : "Ir ao XMB");
-            if (xmb_reason == 1) hx = hint(hx, 358, BTN_SQUARE, "XMB manual");
+            int hx = hint(96, 358, BTN_X, "Preparar saída");
             hint(hx, 358, BTN_CIRCLE, "Ficar aqui");
         } else if (exit_confirm || cleanup >= 0) {
             panel(108, 158, 632, 170, CYAN, 0x2b3d5cff);
@@ -3713,6 +3711,7 @@ int main(void)
 shutdown:
     boot_log("encerrando: quit=%d", quit);
     transfer_shutdown();
+    boot_log("saida: transferencias encerradas");
     if (startup_complete)
         queue_save(cancel_active || (active_game >= 0 && package_bytes(&catalog[active_game], false)));
     free(pkgi_games);
@@ -3720,8 +3719,14 @@ shutdown:
         welcome = fopen(APP_DATA "/welcome", "wb");
         if (welcome) fclose(welcome);
     }
+    boot_log("saida: fila e dados salvos");
     if (callback_ready) cellSysutilUnregisterCallback(0);
     if (pad_ready) ioPadEnd();
+    boot_log("saida: controle e callback encerrados; aguardando RSX");
+    boot_log_sync();
+    tiny3d_Exit();
+    boot_log("saida: RSX %s; devolvendo controle ao sistema",
+             tiny3d_ShutdownOK() ? "sincronizado" : "sem confirmacao no prazo");
     boot_log_sync();
     if (boot_log_file) fclose(boot_log_file);
     return 0;
