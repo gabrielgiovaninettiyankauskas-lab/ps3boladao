@@ -1,0 +1,60 @@
+name: Publicar Boladão 0.6.0 preview
+on:
+  push:
+    branches: [publicacao-060]
+    paths: ['.github/workflows/publicar-060.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency: publicar-060
+jobs:
+  publicar:
+    if: github.ref == 'refs/heads/publicacao-060'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verificar artefato compilado e publicar prévia
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          artifact="$RUNNER_TEMP/boladao060"
+          mkdir -p "$artifact"
+          gh run download 50087497309 --repo "$GITHUB_REPOSITORY" --name PS3_BOLADAO_0_6_0 --dir "$artifact"
+          cd "$artifact"
+          sha256sum -c PS3_BOLADAO_0_6_0_preview.sha256
+          printf '%s  %s\n' '153d7d291fad416b334b77994c247fe2553eb23ee64514c66bcc52d93c7b4774' PS3_BOLADAO_0_6_0_preview.pkg | sha256sum -c
+          printf '%s  %s\n' '456dd6a32b4399b777668f51d5978d7d64d9ce2e34789518c30defb34f7a5967' PS3_BOLADAO_0_6_0_COMPLETO.zip | sha256sum -c
+          unzip -tq PS3_BOLADAO_0_6_0_COMPLETO.zip
+          gh release create v0.6.0-preview PS3_BOLADAO_0_6_0_preview.pkg PS3_BOLADAO_0_6_0_preview.sha256 PS3_BOLADAO_0_6_0_COMPLETO.zip --repo "$GITHUB_REPOSITORY" --target 9c72ab5e46b3171301c39ffee2bcadcf7dc25ae8 --prerelease --title 'PS3 Boladão 0.6.0 — Prévia para homologação' --notes 'Compilação e inspeção do PKG aprovadas. Catálogo informativo PS1/PS2/PS3 separado dos pacotes disponíveis. Não inclui jogos comerciais, licenças ou integração ZukoStore. Instalação de pacotes autorizados via XMB. Execução da nova versão no PS3 físico pendente.'
+          cd "$GITHUB_WORKSPACE"
+          git fetch origin main
+          git checkout main
+          mkdir -p site/assets/downloads
+          cp "$artifact"/PS3_BOLADAO_0_6_0_preview.pkg "$artifact"/PS3_BOLADAO_0_6_0_COMPLETO.zip "$artifact"/PS3_BOLADAO_0_6_0_preview.sha256 site/assets/downloads/
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          release = {"version":"0.6.0","public":True,"tag":"v0.6.0-preview","pkg":"PS3_BOLADAO_0_6_0_preview.pkg","zip":"PS3_BOLADAO_0_6_0_COMPLETO.zip","sha256":"153d7d291fad416b334b77994c247fe2553eb23ee64514c66bcc52d93c7b4774","direct":True}
+          Path("site/release.json").write_text(json.dumps(release, indent=2)+"\n",encoding="utf-8")
+          p = Path("site/index.html")
+          page = p.read_text(encoding="utf-8")
+          marker = '<div class="release-actions">'
+          if marker not in page: raise ValueError("Seção download não encontrada")
+          page = page.replace(marker, '<p><strong>0.6.0:</strong> catálogo público PS1/PS2/PS3 com 8.294 fichas únicas por plataforma. Ficha não equivale a pacote instalável. Use L2/R2 para trocar a plataforma. Peça download somente de conteúdo autorizado. A compilação está aprovada; execução no console físico ainda deve ser validada.</p>'+marker, 1)
+          p.write_text(page,encoding="utf-8")
+          PY
+          npm run build
+          npm test
+          git add site/release.json site/index.html
+          git add -f site/assets/downloads/PS3_BOLADAO_0_6_0_preview.pkg site/assets/downloads/PS3_BOLADAO_0_6_0_COMPLETO.zip site/assets/downloads/PS3_BOLADAO_0_6_0_preview.sha256
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Site: publica prévia 0.6.0 com integridade verificada'
+          git push origin HEAD:main
