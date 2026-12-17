@@ -578,6 +578,11 @@ static void *export_package(void *argument)
     value.total = exported_bytes(game);
     if (value.total) {
         value.received = value.total;
+        export_path(output, sizeof output, game);
+        value.state = VERIFYING;
+        publish(value);
+        if (!hash_matches(game, output)) { value.code = 23; goto done; }
+        if (atomic_load(&stop)) goto done;
         value.state = EXPORTED;
         value.code = 0;
         goto done;
@@ -617,6 +622,7 @@ static void *export_package(void *argument)
     const int closed = close(destination);
     if (!closed && value.received == value.total && !atomic_load(&stop)) {
         if (!installation_slot_free(game)) value.code = 20;
+        else if (file_bytes(game, staging, false) != value.total) value.code = 25;
         else if (!stat(output, &existing) || errno != ENOENT) value.code = 22;
         else if (!rename(staging, output)) {
             value.state = EXPORTED;
