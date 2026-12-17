@@ -224,5 +224,22 @@ int main(int argc, char **argv)
     assert(pt == 1 && en == 1 && other == 1);
     /* O metadado de RAP não altera o endereço do pacote. */
     assert(*games[1].url);
+    /* Explicit marker wins, empty field and missing/contradictory data do not. */
+    file = fopen(path, "wb"); assert(file);
+    fputs("UP0001-ABCD00031_00-0000000000000000,1,Jogo Livre (USA) - RAP not Required,desc,,https://example.org/free.pkg,175,\n"
+          "EP0001-ABCD00032_00-0000000000000000,1,Jogo Livre (EUR),desc,,https://example.org/unknown.pkg,175,\n"
+          "UP0001-ABCD00033_00-0000000000000000,1,Jogo Sem Info,desc,,https://example.org/noinfo.pkg,175,\n"
+          "UP0001-ABCD00034_00-0000000000000000,1,Jogo Contraditorio - RAP Not Required,desc,required,https://example.org/contradiction.pkg,175,\n"
+          "UP0001-ABCD00035_00-0000000000000000,1,Jogo Falta - Missing RAP,desc,,https://example.org/missing.pkg,175,\n", file);
+    assert(fclose(file) == 0);
+    assert(pkgi_read(argv[1], games, &truncated) == 4);
+    unsigned candidates = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        if (pkgi_no_rap_candidate(&games[i])) {
+            ++candidates;
+            assert(!strcmp(games[i].id, "ABCD00031"));
+        }
+    }
+    assert(candidates == 1);
     remove(path);
 }
