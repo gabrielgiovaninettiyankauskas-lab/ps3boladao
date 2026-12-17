@@ -166,3 +166,7 @@
 ## Catálogo web comercial
 
 - Adiciona fichas informativas de títulos de PS3 a partir do Wikidata e mantém as bibliotecas de homebrew.
+
+## 0.6.8 (prévia)
+- Preparação automática do PKG, atalho de instalação nativa opcional e foco no jogo instalado ao reabrir.
+- Mantém os catálogos e as proteções da 0.6.7. Teste físico pendente.

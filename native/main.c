@@ -169,6 +169,8 @@ static unsigned platform_counts[4], pkgi_platform_total[4];
 static bool platform_focus, available_only = true;
 static const char *installed_variant_id[PKGI_LIMIT];
 static void index_installed_variants(void);
+static int installed_after_handoff = -1;
+static bool xmb_direct_failed;
 static int xmb_reason; /* 1: instalar, 2: jogar clássico */
 static int xmb_game = -1;
 static char xmb_pkg_path[160];
@@ -798,7 +800,7 @@ static void boot_header(void)
 {
     label_center(424, 58, 46, WHITE, "PS3 BOLADÃO");
     label_center(424, 112, 17, MUTED, "Seu PS3. Um novo nível.");
-    label(758, 34, 13, MUTED, "0.6.7");
+    label(758, 34, 13, MUTED, "0.6.8");
     panel(374, 140, 100, 2, CYAN, CYAN);
 }
 
@@ -1116,7 +1118,11 @@ static void diagnostic_check_handoff(void)
     diagnostic_record(title_installed(id) ? "INSTALADO_DETECTADO" : "INSTALACAO_NAO_CONFIRMADA",
                       id, (Transfer){0});
     /* Apendice do próprio app, nunca um pacote ou save. */
-    if (title_installed(id)) remove(APP_DATA "/xmb-pending.txt");
+    if (title_installed(id)) {
+        for (unsigned i = 0; i < installed_count; ++i)
+            if (!strcmp(installed[i].id, id)) { installed_after_handoff = (int)i; break; }
+        remove(APP_DATA "/xmb-pending.txt");
+    }
 }
 
 static void index_installed_variants(void)
@@ -1367,7 +1373,7 @@ static void nav(void)
         label(624, 42, 15, cpu_temp >= 75 || rsx_temp >= 75 ? WARNING : MUTED, temps);
     } else
         label(624, 42, 13, MUTED, "CPU/RSX: sem leitura");
-    label(758, 68, 13, MUTED, "0.6.7");
+    label(758, 68, 13, MUTED, "0.6.8");
 }
 
 static bool busy(Transfer state);
@@ -2924,7 +2930,7 @@ static void edit_source(unsigned source)
 
 static void open_xmb_instruction(int reason, int game)
 {
-    xmb_reason = reason; xmb_game = game;
+    xmb_reason = reason; xmb_game = game; xmb_direct_failed = false;
     if (reason == 1 && game >= 0)
         export_path(xmb_pkg_path, sizeof xmb_pkg_path, &catalog[game]);
 }
@@ -2939,7 +2945,7 @@ static void on_input(unsigned primary, unsigned buttons)
     const Transfer state = transfer_snapshot();
     if (xmb_reason) {
         if (buttons & PAD_CTRL_CIRCLE) { xmb_reason = 0; xmb_game = -1; }
-        else if (buttons & PAD_CTRL_CROSS) {
+        else if ((buttons & PAD_CTRL_CROSS) || (xmb_reason == 1 && (buttons & PAD_CTRL_SQUARE))) {
             if (xmb_reason == 1 && xmb_game >= 0 &&
                 (game_installed(&catalog[xmb_game]) || !installation_slot_free(&catalog[xmb_game]))) {
                 snprintf(notice, sizeof notice, "Jogo já instalado ou pasta existente. Nada será reinstalado.");
@@ -2951,7 +2957,17 @@ static void on_input(unsigned primary, unsigned buttons)
                 snprintf(notice, sizeof notice, "Pacote não localizado. Volte e prepare novamente.");
                 xmb_reason = 0; xmb_game = -1;
             } else {
-                if (xmb_reason == 1 && xmb_game >= 0) diagnostic_handoff(catalog[xmb_game].title_id);
+                if (xmb_reason == 1 && xmb_game >= 0) {
+                    const Game *game = &catalog[xmb_game];
+                    if (buttons & PAD_CTRL_CROSS) {
+                        if (!request_native_installer(game)) {
+                            xmb_direct_failed = true;
+                            return;
+                        }
+                        diagnostic_record("INSTALADOR_SOLICITADO", game->title_id, (Transfer){0});
+                    }
+                    diagnostic_handoff(game->title_id);
+                }
                 else if (xmb_game >= 0) diagnostic_record("JOGAR_XMB", catalog[xmb_game].title_id, (Transfer){0});
                 quit = true;
             }
@@ -3440,7 +3456,7 @@ int main(void)
     FILE *welcome = NULL;
     const int video = tiny3d_Init(1024 * 1024);
     if (video < 0) return 1;
-    boot_log("PS3 BOLADAO 0.6.7-preview boot (log em buffer)");
+    boot_log("PS3 BOLADAO 0.6.8-preview boot (log em buffer)");
     boot_log("etapa 0 video: tiny3d_Init=%d", video);
     if (!boot_progress_to(0, 0, 1, "Ligando o vídeo")) goto shutdown;
     if (!boot_progress_to(0, 1, 1, "Vídeo pronto")) goto shutdown;
@@ -3564,6 +3580,11 @@ int main(void)
     /* Etapa 7: menu. Abre mesmo sem rede, sem catalogo ou sem PKGi. */
     if (!boot_progress_to(7, 0, 1, "Conferindo o armazenamento")) goto shutdown;
     tab = HOME;
+    if (installed_after_handoff >= 0) {
+        tab = INSTALLED;
+        selection = (unsigned)installed_after_handoff;
+        snprintf(notice, sizeof notice, "Instalação detectada. X para jogar.");
+    }
     if (!loaded_storage)
         boot_warn(BOL_BOOT_STORAGE, 7, "Armazenamento não identificado",
                   "Não foi possível medir o espaço livre do disco interno. "
@@ -3626,10 +3647,18 @@ int main(void)
             queue_save(false);
         }
         static bool saved_completed;
+        static int prepared_game = -1;
         if (active_game >= 0 && state.state == COMPLETE) {
             if (!saved_completed) queue_save(true);
             saved_completed = true;
-        } else saved_completed = false;
+            if (tab == DOWNLOADS && prepared_game != active_game && !xmb_reason &&
+                !known_license_error(&catalog[active_game]) &&
+                installation_slot_free(&catalog[active_game])) {
+                prepared_game = active_game;
+                if (transfer_export(&catalog[active_game])) auto_install_prompt = active_game;
+                state = transfer_snapshot();
+            }
+        } else { saved_completed = false; prepared_game = -1; }
         frame_begin(boot_tints[7]);
         panel(0, 0, 848, 512, 0x0a1023ff, 0x0d1526ff);
         nav();
@@ -3647,22 +3676,25 @@ int main(void)
         if (xmb_reason) {
             panel(72, 112, 704, 290, CYAN, 0x2b3d5cff);
             panel(76, 116, 696, 282, 0x141f3aff, 0x10172eff);
-            label(96, 132, 23, WHITE, xmb_reason == 1 ? "Instalar pelo menu do PS3" : "Jogar pelo menu do PS3");
+            label(96, 132, 23, WHITE, xmb_reason == 1 ? "PKG pronto para instalar" : "Jogar pelo menu do PS3");
             label(96, 166, 15, MUTED, xmb_reason == 1 ?
-                  "O instalador do sistema funciona no XMB, fora do Boladão." :
+                  "O instalador nativo abre no menu do PS3 (XMB)." :
                   "O sistema inicia este clássico pelo XMB.");
             if (xmb_reason == 1 && xmb_game >= 0) {
                 const char *file = xmb_pkg_path;
-                label(96, 200, 16, CYAN, "1. Jogo > Gerenciador de Pacotes");
-                label(96, 224, 16, WHITE, "2. Instalar arquivos PKG > Armazenamento interno");
-                wrap(96, 249, 15, 62, strrchr(file, '/') + 1);
-                label(96, 302, 15, MUTED, "3. Confirme a instalação. Depois reabra o Boladão.");
-                label(96, 327, 13, MUTED, "Pacote conferido não garante licença nem execução.");
+                label(96, 195, 15, CYAN, "Alternativa manual: Jogo > Gerenciador de Pacotes");
+                label(96, 219, 15, WHITE, "Instalar arquivos PKG > Armazenamento interno");
+                wrap(96, 243, 15, 62, strrchr(file, '/') + 1);
+                label(96, 294, 14, MUTED, "Confirme no PS3. Reabra o Boladão para jogar.");
+                label(96, 320, 13, xmb_direct_failed ? WARNING : MUTED, xmb_direct_failed ?
+                      "Atalho indisponível. Use Quadrado para instalar manualmente." :
+                      "X: atalho experimental via webMAN (se disponível).");
             } else {
                 label(96, 220, 16, WHITE, "Abra o título instalado dentro da coluna Jogo.");
                 label(96, 260, 15, MUTED, "A licença é validada pelo próprio PS3.");
             }
-            int hx = hint(96, 358, BTN_X, "Ir ao XMB");
+            int hx = hint(96, 358, BTN_X, xmb_reason == 1 ? "Instalar" : "Ir ao XMB");
+            if (xmb_reason == 1) hx = hint(hx, 358, BTN_SQUARE, "XMB manual");
             hint(hx, 358, BTN_CIRCLE, "Ficar aqui");
         } else if (exit_confirm || cleanup >= 0) {
             panel(108, 158, 632, 170, CYAN, 0x2b3d5cff);

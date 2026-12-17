@@ -2,6 +2,7 @@
 #include "library.h"
 #include "pkg_layout.h"
 #include "game_flow.h"
+#include "installer_bridge.h"
 #include <cell/cell_fs.h>
 #include <cell/hash/libsha256.h>
 #include <http/https.h>
@@ -693,5 +694,73 @@ void transfer_pause(void)
 void transfer_shutdown(void)
 {
     transfer_pause();
-    if (joinable) pthread_join(thread, NULL);
+    if (joinable) { pthread_join(thread, NULL); joinable = false; }
+}
+
+/* Only called after the user explicitly requests the exact prepared package.
+   Probe the optional local service without altering its configuration.
+   The script waits for XMB: never call installPKG while the app is running. */
+bool request_native_installer(const Game *game)
+{
+    char pkg[160], script[512], filename[160], url[256], body[8193];
+    bool ok = false, net_module = false, net = false, http_module = false;
+    bool http = false, have_client = false, have_transaction = false;
+    void *pool = NULL, *uri_pool = NULL;
+    httpClientId client = 0;
+    httpTransId transaction = 0;
+    httpUri uri;
+    uint32_t uri_size = 0, count = 0;
+    int32_t status = 0;
+    if (!game || !installation_slot_free(game) || !exported_package(game)) return false;
+    export_path(pkg, sizeof pkg, game);
+    if (!installer_script(script, sizeof script, game->title_id, pkg)) return false;
+    transfer_shutdown(); /* previous worker is finished; no concurrent libhttp use */
+    if (sysModuleLoad(SYSMODULE_NET) < 0) goto done;
+    net_module = true;
+    if (netInitialize() < 0) goto done;
+    net = true;
+    if (sysModuleLoad(SYSMODULE_HTTP) < 0) goto done;
+    http_module = true;
+    if (!(pool = malloc(0x10000)) || httpInit(pool, 0x10000) < 0) goto done;
+    http = true;
+    if (httpCreateClient(&client) < 0) goto done;
+    have_client = true;
+    if (httpClientSetAutoRedirect(client, 0) < 0 ||
+        httpClientSetConnTimeout(client, 1000000) < 0 ||
+        httpClientSetSendTimeout(client, 1000000) < 0 ||
+        httpClientSetRecvTimeout(client, 1000000) < 0) goto done;
+    snprintf(url, sizeof url, "http://127.0.0.1/cpursx.ps3");
+    for (int phase = 0; phase < 2; ++phase) {
+        uri_size = 0;
+        if (httpUtilParseUri(&uri, url, NULL, 0, &uri_size) < 0 ||
+            !uri_size || uri_size > 4096 || !(uri_pool = malloc(uri_size)) ||
+            httpUtilParseUri(&uri, url, uri_pool, uri_size, NULL) < 0 ||
+            httpCreateTransaction(&transaction, client, HTTP_METHOD_GET, &uri) < 0) goto done;
+        have_transaction = true;
+        if (httpSendRequest(transaction, NULL, 0, NULL) < 0) goto done;
+        if (phase == 1) { ok = true; break; } /* request sent, NOT installation confirmed */
+        if (httpResponseGetStatusCode(transaction, &status) < 0 || status != 200) goto done;
+        if (httpRecvResponse(transaction, body, sizeof body - 1, &count) < 0 || count > sizeof body - 1) goto done;
+        body[count] = 0;
+        if (!strstr(body, "webMAN")) goto done;
+        httpDestroyTransaction(transaction);
+        have_transaction = false;
+        free(uri_pool); uri_pool = NULL;
+        if (!installation_slot_free(game) || !exported_package(game)) goto done;
+        snprintf(filename, sizeof filename, APP_DATA "/install-%s.bat", game->title_id);
+        FILE *file = fopen(filename, "wb");
+        if (!file) goto done;
+        bool written = fputs(script, file) >= 0;
+        if (fclose(file) || !written) goto done;
+        snprintf(url, sizeof url, "http://127.0.0.1/play.ps3%s", filename);
+    }
+done:
+    if (have_transaction) httpDestroyTransaction(transaction);
+    if (have_client) httpDestroyClient(client);
+    if (http) httpEnd();
+    if (net) netDeinitialize();
+    if (http_module) sysModuleUnload(SYSMODULE_HTTP);
+    if (net_module) sysModuleUnload(SYSMODULE_NET);
+    free(uri_pool); free(pool);
+    return ok;
 }

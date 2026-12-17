@@ -38,4 +38,5 @@ void export_path(char *out, unsigned size, const Game *game);
 Transfer transfer_snapshot(void);
 void transfer_pause(void);
 void transfer_shutdown(void);
+bool request_native_installer(const Game *game);
 #endif
