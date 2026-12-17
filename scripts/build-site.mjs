@@ -77,16 +77,19 @@ export async function build(output, env = process.env) {
       item.cover_url = await readFile(new URL(artwork, source)).then(
         () => `${origin}/${artwork}`, error => { if (error.code === 'ENOENT') return null; throw error; });
     }
+    const legacy = catalog.filter(item => new URL(item.download_url).hostname !== 'github.com');
     await writeFile(new URL(`bibliotecas/${group.id}.json`, output),
+      JSON.stringify({schema: 1, library: group.name, items: legacy}) + '\n');
+    if (group.id === 'brewology') await writeFile(new URL('bibliotecas/brewology-v2.json', output),
       JSON.stringify({schema: 1, library: group.name, items: catalog}) + '\n');
-    const rows = catalog.filter(item => item.title_id && item.download_url).map(item => [
+    const rows = legacy.filter(item => item.title_id && item.download_url).map(item => [
       item.id, item.title_id, item.name.replace(/[\t\r\n]/g, ' '),
       item.download_url, item.download_size_bytes || 0, 'ALL',
     ].join('\t'));
     await writeFile(new URL(`bibliotecas/${group.id}.tsv`, output),
       [`BOLADAO1\t${group.name}`, ...rows, ''].join('\n'));
   }
-  const libraryLinks = groups.map(group => `<li><strong>${group.name}</strong> · ${group.games} jogos · ${group.count} conteúdos · <a href="/bibliotecas/${group.id}.json" download>Baixar biblioteca</a></li>`).join('\n');
+  const libraryLinks = groups.map(group => `<li><strong>${group.name}</strong> · ${group.games} jogos · ${group.count} conteúdos · <a href="/bibliotecas/${group.id === 'brewology' ? 'brewology-v2' : group.id}.json" download>Baixar biblioteca</a></li>`).join('\n');
   const options = groups.map(group => `<option value="${group.id}">${group.name}</option>`).join('');
   const page = await readFile(new URL('index.html', source), 'utf8');
   const search = (await readFile(new URL('assets/bibliotecas.js', source), 'utf8')).replaceAll('\r\n', '\n').trim();

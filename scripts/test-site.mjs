@@ -70,3 +70,10 @@ test('site, links internos, recursos, SEO, 404 e robots', async () => {
     await rm(dir, {recursive: true});
   }
 });
+
+test('Brewology v2: só releases de autor com hash e nomes únicos', () => {
+  const a = {id:'a',title_id:'AAA000001',name:'Órbita', source_url:'https://store.brewology.com/ps3/orbita/',download_url:'https://github.com/author/repo/releases/download/v1/orbita.pkg',sha256:'a'.repeat(64)};
+  assert.equal(libraries([a,{...a,id:'b',title_id:'AAA000002',name:'Orbita'}])[0].count,1);
+  assert.throws(()=>libraries([{...a,sha256:null}]));
+  assert.throws(()=>libraries([{...a,download_url:'https://github.com/author/repo/raw/main/orbita.pkg'}]));
+});
