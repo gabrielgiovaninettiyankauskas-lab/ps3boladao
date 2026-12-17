@@ -11,7 +11,13 @@ typedef struct {
     char id[10], name[100], url[LIBRARY_URL], sha256[65], region[4], key[100], local_id[20];
     uint64_t bytes;
     unsigned char lang; /* PKGI_LANG_* */
+    bool no_rap_declared; /* aviso explicito da lista; nao comprova licenca */
 } PkgiGame;
+
+static inline bool pkgi_no_rap_candidate(const PkgiGame *g)
+{
+    return g && g->no_rap_declared && *g->url;
+}
 
 typedef struct {
     unsigned files;        /* bit 0: pkgi_games.txt, bit 1: pkgi.txt */
