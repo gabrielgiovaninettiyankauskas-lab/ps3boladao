@@ -7,9 +7,11 @@
 /* Idioma da versao (0.5.4): a tela do jogo mostra so portugues
    (legendado/dublado) ou ingles; outra lingua nem aparece. */
 enum { PKGI_LANG_EN = 0, PKGI_LANG_PT = 1, PKGI_LANG_OTHER = 2 };
+enum { PKGI_PS1 = 1, PKGI_PS2 = 2, PKGI_PS3 = 3 };
 typedef struct {
     char id[10], name[100], url[LIBRARY_URL], sha256[65], region[4], key[100], local_id[20];
     uint64_t bytes;
+    unsigned char platform; /* PKGI_PS1/2/3 */
     unsigned char lang; /* PKGI_LANG_* */
     bool no_rap_declared; /* aviso explicito da lista; nao comprova licenca */
 } PkgiGame;
@@ -20,7 +22,7 @@ static inline bool pkgi_no_rap_candidate(const PkgiGame *g)
 }
 
 typedef struct {
-    unsigned files;        /* bit 0: pkgi_games.txt, bit 1: pkgi.txt */
+    unsigned files;        /* bits: games, geral, ps1, ps2, ps3 */
     unsigned rows;         /* linhas lidas nos arquivos encontrados */
     unsigned before_dedup; /* jogos validos antes da deduplicacao */
     unsigned long bytes;   /* tamanho somado dos arquivos lidos */

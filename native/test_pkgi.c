@@ -241,5 +241,28 @@ int main(int argc, char **argv)
         }
     }
     assert(candidates == 1);
+    /* Mixed source, same name across generations, and region duplicates. */
+    file = fopen(path, "wb"); assert(file);
+    fputs("UP0001-TEST01001_00-0000000000000000,1,Example (PSX) - RAP not Required,,,https://example.org/p1.pkg,175,\n"
+          "EP0001-TEST01002_00-0000000000000000,1,Example (PS1) (EUR) - RAP not Required,,,https://example.org/p1eu.pkg,175,\n"
+          "UP0001-TEST02001_00-0000000000000000,1,Example (PS2) - RAP not Required,,,https://example.org/p2.pkg,175,\n"
+          "UP0001-TEST03001_00-0000000000000000,1,Example - RAP not Required,,,https://example.org/p3.pkg,175,\n"
+          "UP0001-TEST02002_00-0000000000000000,1,Example (PS2) Demo,,,https://example.org/demo.pkg,175,\n", file);
+    assert(fclose(file) == 0);
+    char classic[256]; snprintf(classic, sizeof classic, "%s/pkgi_ps2.txt", argv[1]);
+    file = fopen(classic, "wb"); assert(file);
+    fputs("UP0001-TEST02003_00-0000000000000000,1,Other - RAP not Required,,,https://example.org/other.pkg,175,\n"
+          "UP0001-TEST02004_00-0000000000000000,1,Conflict (PS1),,,https://example.org/conflict.pkg,175,\n", file);
+    assert(fclose(file) == 0);
+    assert(pkgi_read_diag(argv[1], games, &truncated, &diag) == 4);
+    unsigned counts[4] = {0};
+    for (unsigned i = 0; i < 4; ++i) {
+        assert(pkgi_no_rap_candidate(&games[i]));
+        assert(games[i].platform >= 1 && games[i].platform <= 3);
+        ++counts[games[i].platform];
+    }
+    assert(counts[1] == 1 && counts[2] == 2 && counts[3] == 1);
+    assert(diag.files & (1u << 3));
+    remove(classic);
     remove(path);
 }

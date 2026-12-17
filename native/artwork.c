@@ -19,13 +19,15 @@ static void resize(unsigned char *tile, const unsigned char *rgba,
     /* Bilinear: a capa leve (160px) ampliada para o tile nao vira
        blocos; custo unico por capa, fora do caminho da navegacao. */
     for (unsigned y = 0; y < h; ++y) {
-        const float sy = (y + 0.5f) * height / h - 0.5f;
+        const float raw_sy = (y + 0.5f) * height / h - 0.5f;
+        const float sy = raw_sy < 0 ? 0 : raw_sy;
         int y0 = (int)sy;
         const float fy = sy - y0;
         if (y0 < 0) y0 = 0;
         const unsigned y1 = y0 + 1 < (int)height ? (unsigned)(y0 + 1) : height - 1;
         for (unsigned x = 0; x < w; ++x) {
-            const float sx = (x + 0.5f) * width / w - 0.5f;
+            const float raw_sx = (x + 0.5f) * width / w - 0.5f;
+            const float sx = raw_sx < 0 ? 0 : raw_sx;
             int x0 = (int)sx;
             const float fx = sx - x0;
             if (x0 < 0) x0 = 0;

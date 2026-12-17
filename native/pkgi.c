@@ -9,7 +9,7 @@
 #include <string.h>
 
 enum { MAX_FIELDS = 32, MAX_DATABASE = 24 * 1024 * 1024 };
-enum { ID, TYPE, NAME, LICENSE, URL, SIZE, CHECKSUM, FIELD_COUNT };
+enum { ID, TYPE, NAME, LICENSE, URL, SIZE, CHECKSUM, PLATFORM, FIELD_COUNT };
 
 typedef struct {
     int separator;
@@ -24,7 +24,7 @@ typedef struct {
 
 static void default_map(int map[FIELD_COUNT])
 {
-    const int defaults[FIELD_COUNT] = {0, 1, 2, 4, 5, 6, 7};
+    const int defaults[FIELD_COUNT] = {0, 1, 2, 4, 5, 6, 7, -1};
     memcpy(map, defaults, sizeof defaults);
 }
 
@@ -60,6 +60,8 @@ static int tag_index(const char *field, bool has_name)
     if (!strcmp(tag, "contentid") || !strcmp(tag, "titleid") ||
         !strcmp(tag, "content") || !strcmp(tag, "id")) return ID;
     if (!strcmp(tag, "title")) return has_name ? ID : NAME;
+    if (!strcmp(tag, "platform") || !strcmp(tag, "console") ||
+        !strcmp(tag, "system")) return PLATFORM;
     if (!strcmp(tag, "type") || !strcmp(tag, "category") ||
         !strcmp(tag, "contenttype")) return TYPE;
     if (!strcmp(tag, "name") || !strcmp(tag, "gamename") ||
@@ -245,19 +247,39 @@ unsigned pkgi_language(const char *name, const char *region)
     return PKGI_LANG_EN;
 }
 
-bool pkgi_name_excluded(const char *name)
+static bool non_game_name(const char *name)
 {
     char norm[128];
     normalize_words(name, norm, sizeof norm);
     static const char *const words[] = {
-        "demo", "trial", "psx", "psone", "ps2", "psp", "dlc", "theme",
+        "demo", "trial", "psp", "dlc", "theme",
         "tema", "avatar", "update", "addon", "add on", "season pass",
-        "playstation 1", "playstation 2", "ps one", "beta", "teaser",
+        "beta", "teaser",
         "trailer", "wallpaper", "soundtrack", "manual"
     };
     for (unsigned i = 0; i < sizeof words / sizeof *words; ++i)
         if (has_word(norm, words[i])) return true;
     return false;
+}
+
+/* Marcadores explícitos, nunca deduz plataforma de um TITLE ID. */
+static unsigned platform_marker(const char *name)
+{
+    char norm[160];
+    normalize_words(name, norm, sizeof norm);
+    unsigned mask = 0;
+    if (has_word(norm, "ps1") || has_word(norm, "psx") ||
+        has_word(norm, "psone") || has_word(norm, "ps one") ||
+        has_word(norm, "playstation 1")) mask |= 1;
+    if (has_word(norm, "ps2") || has_word(norm, "playstation 2")) mask |= 2;
+    if (has_word(norm, "ps3") || has_word(norm, "playstation 3")) mask |= 4;
+    return mask == 1 ? PKGI_PS1 : mask == 2 ? PKGI_PS2 : mask == 4 ? PKGI_PS3 : mask ? 255 : 0;
+}
+
+bool pkgi_name_excluded(const char *name)
+{
+    const unsigned p = platform_marker(name);
+    return non_game_name(name) || (p && p != PKGI_PS3);
 }
 
 int pkgi_highlight_rank(const char *name)
@@ -324,7 +346,7 @@ static bool looks_like_hex(const char *text, size_t length)
 }
 
 static bool game_row(char **fields, unsigned count, const Format *format,
-                     bool game_file, bool accept_unknown,
+                     bool game_file, bool accept_unknown, unsigned file_platform,
                      PkgiGame *game, Stats *stats)
 {
     if (count < 2) { ++stats->rej_format; return false; }
@@ -422,9 +444,23 @@ static bool game_row(char **fields, unsigned count, const Format *format,
         }
     }
     if (!*name) { ++stats->rej_name; return false; }
-    if (pkgi_name_excluded(name)) { ++stats->rej_filtered; return false; }
+    if (non_game_name(name)) { ++stats->rej_filtered; return false; }
+    const char *platform_field = field(fields, count, format->map[PLATFORM]);
+    unsigned platform = platform_marker(platform_field);
+    if (!strcmp(platform_field, "1")) platform = PKGI_PS1;
+    if (!strcmp(platform_field, "2")) platform = PKGI_PS2;
+    if (!strcmp(platform_field, "3")) platform = PKGI_PS3;
+    const unsigned named_platform = platform_marker(name);
+    if ((*platform_field && !platform) || platform == 255 || named_platform == 255 ||
+        (platform && named_platform && platform != named_platform) ||
+        (file_platform && ((platform && platform != file_platform) ||
+                           (named_platform && named_platform != file_platform)))) {
+        ++stats->rej_filtered; return false;
+    }
+    platform = file_platform ? file_platform : platform ? platform : named_platform ? named_platform : PKGI_PS3;
 
     *game = (PkgiGame){0};
+    game->platform = (unsigned char)platform;
     strcpy(game->id, title_id);
     snprintf(game->name, sizeof game->name, "%.99s", name);
     {
@@ -492,12 +528,14 @@ static bool game_row(char **fields, unsigned count, const Format *format,
                               " (PORTUGUES)", " (PORTUGUESE)", " (ESPANOL)",
                               " (SPANISH)", " (FRANCAIS)", " (DEUTSCH)",
                               " (ITALIANO)", " ESPANOL", " PORTUGUES",
-                              " LEGENDADO", " DUBLADO", " (PT-BR)", " PT-BR"};
+                              " LEGENDADO", " DUBLADO", " (PT-BR)", " PT-BR",
+                              " (PS1)", " (PSX)", " (PS2)", " (PS3)", " (PSONE)",
+                              " [PS1]", " [PSX]", " [PS2]", " [PS3]"};
     for (bool again = true; again;) {
         again = false;
         for (unsigned i = 0; i < sizeof suffixes / sizeof *suffixes; ++i) {
             const size_t n = strlen(suffixes[i]);
-            if (length > n && !strcasecmp(game->name + length - n, suffixes[i])) {
+            if (length > n && !strncasecmp(game->name + length - n, suffixes[i], n)) {
                 length -= n;
                 again = true;
                 break;
@@ -558,7 +596,7 @@ static bool is_header(char **fields, unsigned count)
 
 /* Analisa uma copia mutavel do arquivo inteiro. */
 static unsigned parse_copy(char *copy, const Format *base, bool game_file,
-                           bool accept_unknown, PkgiGame *games, unsigned room,
+                           bool accept_unknown, unsigned file_platform, PkgiGame *games, unsigned room,
                            Stats *stats, unsigned *rows, char sample[110])
 {
     Format format = *base;
@@ -595,7 +633,7 @@ static unsigned parse_copy(char *copy, const Format *base, bool game_file,
         }
         if (sample && !*sample) masked_sample(raw, sample);
         if (total >= room) break;
-        if (count && game_row(fields, count, &format, game_file, accept_unknown,
+        if (count && game_row(fields, count, &format, game_file, accept_unknown, file_platform,
                               &games[total], stats)) ++total;
         else if (!count) ++stats->rej_format;
     }
@@ -677,7 +715,7 @@ static int by_id(const void *left, const void *right)
 static int by_name(const void *left, const void *right)
 {
     const PkgiGame *a = left, *b = right;
-    const int order = strcmp(a->key, b->key);
+    const int order = a->platform != b->platform ? (int)a->platform - b->platform : strcmp(a->key, b->key);
     return order ? order : preference(a, b);
 }
 
@@ -706,10 +744,11 @@ unsigned pkgi_read_diag(const char *directory, PkgiGame games[PKGI_LIMIT],
     Stats total_stats = {0};
     unsigned total = 0;
 
-    for (unsigned source = 0; source < 2; ++source) {
+    static const char *const filenames[] = {"pkgi_games.txt", "pkgi.txt", "pkgi_ps1.txt", "pkgi_ps2.txt", "pkgi_ps3.txt"};
+    for (unsigned source = 0; source < sizeof filenames / sizeof *filenames; ++source) {
         char path[256];
         snprintf(path, sizeof path, "%s/%s", directory,
-                 source ? "pkgi.txt" : "pkgi_games.txt");
+                 filenames[source]);
         unsigned long size = 0;
         char *content = read_whole(path, &size);
         if (!content) continue;
@@ -752,8 +791,8 @@ unsigned pkgi_read_diag(const char *directory, PkgiGame games[PKGI_LIMIT],
                 unsigned rows = 0;
                 char sample[110] = "";
                 const unsigned room = PKGI_LIMIT - total;
-                accepted = parse_copy(copy, &attempts[a], source == 0,
-                                      pass == 1, games + total, room,
+                accepted = parse_copy(copy, &attempts[a], source != 1,
+                                      pass == 1, source >= 2 ? source - 1 : 0, games + total, room,
                                       &stats, &rows, sample);
                 free(copy);
                 if (accepted || a == 0) {
@@ -821,7 +860,7 @@ unsigned pkgi_read_diag(const char *directory, PkgiGame games[PKGI_LIMIT],
     qsort(games, kept, sizeof *games, by_name);
     total = 0;
     for (unsigned i = 0; i < kept; ++i)
-        if (!i || strcmp(games[i - 1].key, games[i].key)) games[total++] = games[i];
+        if (!i || games[i - 1].platform != games[i].platform || strcmp(games[i - 1].key, games[i].key)) games[total++] = games[i];
     if (diag) {
         diag->installable = 0;
         for (unsigned i = 0; i < total; ++i)
