@@ -1,0 +1,7 @@
+# 0.6.4 — restauração da biblioteca, sem apagar jogos
+- Relato físico: 0.6.3 abria com 418 candidatos de PS3 e 0 PS1/PS2. A limitação foi causada pelo filtro de candidatos aplicado à vitrine inteira, não pela exclusão dos jogos do console.
+- Abertura padrão agora exibe todas as fichas locais lidas pelo PKGi e as fontes importadas, inclusive títulos sem pacote confirmado. Select alterna todos/candidatos sem apagar a busca. Contadores por plataforma usam o mesmo critério da lista e não misturam fichas públicas com downloads. Triângulo abre o catálogo de referência PS1/PS2/PS3; Select retorna. Cima/L2/R2 troca plataforma.
+- BAIXAR/INSTALAR/JOGAR permanecem; CONSULTA identifica ausência de pacote confirmado. Nenhuma nova autorização ou fonte comercial foi acrescentada. A quantidade exata depende dos arquivos locais, não se garante os 2154 antigos nem downloads para cada ficha. PS1/PS2 podem continuar sem pacotes.
+- Capas PS3: prioriza IDs de disco correspondentes conhecidos, preserva cache positivo e tenta novamente falhas de versões anteriores. A capa de instalação de edição alternativa é utilizada quando disponível. Não promete cobertura total.
+- Nenhum jogo, save, firmware ou configuração é modificado. Proteções e fluxo XMB 0.6.3 mantidos.
+- Testes de regressão automatizados: modo completo conserva inclusive itens sem pacote e o modo candidatos é opcional; estados dos botões, URLs de capas, nomes de pacotes e testes existentes. Compilação/inspeção via CI; console físico pendente.

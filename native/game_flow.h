@@ -19,8 +19,15 @@ static inline const char *flow_label(GameFlow flow)
         case FLOW_PLAY: return "JOGAR";
         case FLOW_INSTALL: return "INSTALAR";
         case FLOW_DOWNLOAD: return "BAIXAR";
-        default: return "Indisponível";
+        default: return "CONSULTA";
     }
+}
+/* Filtro de apresentação, jamais autorização para baixar. O catálogo
+   completo inclui itens sem pacote; o modo disponíveis é voluntário. */
+static inline bool catalog_visible(bool available_only, bool installed,
+                                   bool downloadable, bool protected_title)
+{
+    return !available_only || installed || (downloadable && !protected_title);
 }
 /* Nome ASCII seguro para o XMB, nunca usado como ID interno. */
 static inline void pkg_friendly_name(char *out, size_t capacity, const char *name)

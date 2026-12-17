@@ -7,6 +7,19 @@ int main(void) {
     assert(game_flow(false,false,true,false) == FLOW_DOWNLOAD);
     assert(game_flow(false,false,false,false) == FLOW_UNAVAILABLE);
     assert(game_flow(false,true,true,true) == FLOW_UNAVAILABLE);
+    assert(catalog_visible(false,false,false,false));
+    assert(catalog_visible(false,false,false,true));
+    assert(!catalog_visible(true,false,false,false));
+    assert(!catalog_visible(true,false,true,true));
+    assert(catalog_visible(true,true,false,true));
+    assert(catalog_visible(true,false,true,false));
+    /* Cenário relatado: 406 candidatos + 12 fontes locais em 2166 fichas. */
+    unsigned all = 0, available = 0;
+    for (unsigned i=0; i<2166; ++i) {
+        all += catalog_visible(false,false,i<418,false);
+        available += catalog_visible(true,false,i<418,false);
+    }
+    assert(all == 2166 && available == 418);
     char name[72];
     pkg_friendly_name(name,sizeof name,"Far Cry 3");
     assert(!strcmp(name,"Far Cry 3"));

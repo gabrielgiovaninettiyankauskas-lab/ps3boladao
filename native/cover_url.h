@@ -114,6 +114,22 @@ static inline bool boladao_cover_next_mapped(char *out, size_t capacity,
     return false;
 }
 
+/* Capa de disco exata primeiro: muitos IDs digitais não possuem arte.
+   A etapa é posição na cadeia e permanece estável durante retries. */
+static inline bool boladao_cover_next_preferred(char *out, size_t capacity,
+                                            unsigned *stage, const char *name,
+                                            const char *title_id, const char *region,
+                                            const char *mapped)
+{
+    static const unsigned order[] = {2, 3, 0, 1, 5, 4};
+    while (*stage < BOLADAO_COVER_STAGES) {
+        if (boladao_cover_url_mapped(out, capacity, order[*stage], name, title_id, region, mapped))
+            return true;
+        ++*stage;
+    }
+    return false;
+}
+
 static inline bool boladao_cover_next(char *out, size_t capacity,
                                       unsigned *stage, const char *name,
                                       const char *title_id, const char *region)
