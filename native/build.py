@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import re
+import unicodedata
 from xml.etree import ElementTree
 
 from PIL import Image, ImageDraw, ImageFont
@@ -21,17 +23,37 @@ def assets(build, package):
     (build / 'catalog.h').write_text('', encoding='utf-8')
     literal = lambda value: json.dumps(value, ensure_ascii=False)
     entries = []
+    # GameDB disc serials are metadata only; never create a download URL.
+    database = json.loads((ROOT.parent / 'site/catalogo-gamedb.json').read_text(encoding='utf-8'))
+    if database.get('availability') != 'metadata-only' or database.get('schema') != 1:
+        raise ValueError('GameDB inválido')
+    def name_key(name):
+        return ''.join(c for c in unicodedata.normalize('NFKD', name.casefold()) if c.isalnum())
     for platform, filename in ((1, 'catalogo-ps1.json'), (2, 'catalogo-ps2.json'), (3, 'catalogo-comercial.json')):
         data = json.loads((ROOT.parent / 'site' / filename).read_text(encoding='utf-8'))
         if data.get('license') != 'CC0-1.0' or data.get('schema') != 1 or not 500 <= len(data['items']) <= 10000:
             raise ValueError(f'Invalid public metadata: {filename}')
         seen = set()
         for item in data['items']:
-            key = ' '.join(item['name'].casefold().split())
+            key = name_key(item['name'])
             if not key or key in seen:
                 continue
             seen.add(key)
             entries.append('{' + literal(item['id']) + ',' + literal(item['name']) + ',' + str(platform) + '}')
+        rows = database['platforms'][f'PS{platform}']
+        if not 1000 <= len(rows) <= 20000:
+            raise ValueError('GameDB fora do limite')
+        for item in rows:
+            name = item['name']
+            serial = item['serials'][0]
+            key = name_key(name)
+            if not key or key in seen:
+                continue
+            if not isinstance(name, str) or len(name) > 220 or not re.fullmatch(r'[A-Z]{4}-[0-9]{5}', serial):
+                raise ValueError('Ficha GameDB inválida')
+            seen.add(key)
+            entries.append('{' + literal(serial) + ',' + literal(name) + ',' + str(platform) + '}')
+        print(f'PS{platform}: {len(seen)} fichas únicas por título normalizado')
     (build / 'commercial.h').write_text(',\n'.join(entries), encoding='utf-8')
     covers = package / 'USRDIR/covers'
     covers.mkdir(exist_ok=True)
@@ -135,7 +157,7 @@ def main():
     run(bin_dir / ('make_self_npdrm' + exe), elf, package / 'USRDIR/EBOOT.BIN', CONTENT_ID)
     sfo = ElementTree.parse(bin_dir / 'sfo.xml')
     for field in ('APP_VER', 'VERSION'):
-        sfo.find(f"value[@name='{field}']").text = '04.20'
+        sfo.find(f"value[@name='{field}']").text = '04.21'
     template = build / 'sfo.xml'
     sfo.write(template, encoding='utf-8', xml_declaration=True)
     run(bin_dir / ('sfo' + exe), '--title', 'PS3 BOLADÃO', '--appid', TITLE_ID,

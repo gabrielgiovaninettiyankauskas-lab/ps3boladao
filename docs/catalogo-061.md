@@ -1,0 +1,6 @@
+# PS3 Boladão 0.6.1 — fontes adicionais
+- Mantém PKGi e configurações, não altera firmware ou outros jogos/saves.
+- Cinco novos PKGs homebrew foram baixados integralmente dos releases de seus autores no GitHub e conferidos contra SHA-256 publicado, cabeçalho, identificador e tamanho. O cliente agora permite o redirecionamento HTTPS do GitHub apenas para hosts oficiais de assets quando há hash esperado. Execução no console físico não homologada.
+- O endereço Brewology v2 contém os novos PKGs, enquanto o endpoint antigo permanece compatível com versões anteriores. Brewology retornou HTTP 403 para os 22 candidatos ao acesso direto; esses links não foram adicionados.
+- GameDB (Niema Moshiri) fornece seriais e títulos de PS1, PS2 e PS3. Redump é fonte original do GameDB, não um segundo downloader. Créditos completos: https://github.com/niemasd/GameDB-PSX, https://github.com/niemasd/GameDB-PS2 e https://github.com/niemasd/GameDB-PS3. Wikidata CC0 permanece. GameTDB permanece como fonte de capas PS3 existente. Não se geram downloads de fichas.
+- Identificação por títulos normalizados e seriais; variantes com nomes divergentes podem permanecer. Nem toda ficha é jogo executável no modelo de PS3 do usuário. PS1/PS2 não receberam novos PKGs nesta revisão. Não houve modificação de GTA San Andreas ou seus dados.

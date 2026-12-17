@@ -224,6 +224,19 @@ static s32 allow_redirect(httpTransId id, const httpStatusLine *status,
         (!to->port || to->port == (!strcmp(to->scheme, "http") ? 80 : 443)))
         return 0;
     if (strcmp(to->scheme, "https")) return -1;
+    /* GitHub's signed release asset redirect: only for a pinned PKG hash. */
+    if (game && game->sha256 && strlen(game->sha256) == 64 &&
+        !strncmp(game->url, "https://github.com/", 19) &&
+        strstr(game->url, "/releases/download/") &&
+        (!to->port || to->port == 443) &&
+        (!strcmp(to->hostname, "release-assets.githubusercontent.com") ||
+         !strcmp(to->hostname, "objects.githubusercontent.com")) &&
+        from && from->hostname &&
+        (!strcmp(from->hostname, "github.com") ||
+         !strcmp(from->hostname, "release-assets.githubusercontent.com") ||
+         !strcmp(from->hostname, "objects.githubusercontent.com")))
+        return 0;
+
     if (from && from->hostname && !strcmp(from->hostname, to->hostname) &&
         from->port == to->port) return 0;
     return strcmp(to->hostname, "store.brewology.com") &&

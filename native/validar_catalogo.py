@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-SOURCES = {"store.brewology.com", "ps3.world", "dl.ps3.world"}
+SOURCES = {"store.brewology.com", "ps3.world", "dl.ps3.world", "github.com"}
 MAX_CATALOG_BYTES = 1024 * 1024
 
 
@@ -56,7 +56,9 @@ def validate(payload):
         download = url(item.get("download_url"), "download_url", SOURCES)
         if not download.path.lower().endswith(".pkg") or download.query:
             raise ValueError(f"{item_id}: link direto para PKG obrigatório")
-        url(item.get("source_url"), "source_url", SOURCES)
+        source = url(item.get("source_url"), "source_url", SOURCES - {"github.com"})
+        if download.hostname == "github.com" and (source.hostname != "store.brewology.com" or not re.fullmatch(r"/[^/]+/[^/]+/releases/download/[^/]+/[^/]+[.]pkg", download.path, re.I) or not item.get("sha256")):
+            raise ValueError("Release de autor não verificado")
         if item.get("cover_url") is not None:
             url(item["cover_url"], "cover_url", SOURCES)
         for field in ("download_size_bytes", "installed_size_bytes"):

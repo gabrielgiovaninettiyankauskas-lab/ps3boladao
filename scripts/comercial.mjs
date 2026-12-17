@@ -27,5 +27,23 @@ export async function publishCommercial(source, output, stylePath) {
   await writeFile(new URL('bibliotecas/comercial.json',output),JSON.stringify({
     ...data, availability:'metadata-only',
   }) + '\n');
-  return `<p><a class="button outline" href="/comercial.html">Explorar catálogo comercial · ${sorted.length.toLocaleString('pt-BR')} registros</a></p>`;
+  let gameDBLink = '';
+  try {
+    const gd=JSON.parse(await readFile(new URL('catalogo-gamedb.json', source), 'utf8'));
+    if (gd.schema !== 1 || gd.availability !== 'metadata-only') throw new Error('GameDB inválido');
+    const blocks=[];
+    for (const platform of ['PS1','PS2','PS3']) {
+      const rows=gd.platforms[platform];
+      if (!Array.isArray(rows) || rows.length < 1000 || rows.length > 20000 ||
+          rows.some(row => typeof row.name !== 'string' || !row.name || !Array.isArray(row.serials) ||
+            !row.serials.length || row.serials.some(serial => !/^[A-Z]{4}-[0-9]{5}$/.test(serial))))
+        throw new Error('GameDB inválido por plataforma');
+      blocks.push(`<h2>${platform} · ${rows.length.toLocaleString('pt-BR')} títulos</h2><ol>${rows.map(row=>`<li>${html(row.name)} <small>${row.serials.join(', ')}</small></li>`).join('')}</ol>`);
+    }
+    await writeFile(new URL('gamedb.html', output),
+      `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Identificação PS1, PS2 e PS3 | PS3 Boladão</title><link rel="stylesheet" href="/${stylePath}"><body><main class="shell section"><p><a href="/#bibliotecas">← Bibliotecas</a></p><h1>Identificação de jogos por plataforma</h1><p>Fichas e seriais, sem arquivos de jogos. Use Ctrl+F para buscar. Dados: <a href="https://github.com/niemasd/GameDB">GameDB</a>, com fontes e créditos nos repositórios <a href="https://github.com/niemasd/GameDB-PSX">PS1</a>, <a href="https://github.com/niemasd/GameDB-PS2">PS2</a> e <a href="https://github.com/niemasd/GameDB-PS3">PS3</a>, incluindo <a href="https://redump.org/">Redump</a>.</p>${blocks.join('')}</main></body></html>`);
+    await writeFile(new URL('bibliotecas/gamedb.json',output),JSON.stringify(gd)+'\n');
+    gameDBLink='<p><a class="button outline" href="/gamedb.html">Identificar títulos PS1, PS2 e PS3 · GameDB / Redump</a></p>';
+  } catch(error) { if (error.code !== 'ENOENT') throw error; }
+  return gameDBLink + `<p><a class="button outline" href="/comercial.html">Explorar catálogo comercial · ${sorted.length.toLocaleString('pt-BR')} registros</a></p>`;
 }

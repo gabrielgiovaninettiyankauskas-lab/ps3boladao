@@ -70,7 +70,7 @@ static char library_names[SOURCE_COUNT][48] = {
     "Todos os jogos", "Brewology", "PS3 World", "Fonte pessoal 1", "Fonte pessoal 2"
 };
 static char source_urls[SOURCE_COUNT][LIBRARY_URL] = {"",
-    "https://ps3boladao.netlify.app/bibliotecas/brewology.json",
+    "https://ps3boladao.netlify.app/bibliotecas/brewology-v2.json",
     "https://ps3boladao.netlify.app/bibliotecas/ps3-world.json"
 };
 static Library sources[SOURCE_COUNT - 1], incoming;
@@ -702,7 +702,7 @@ static void boot_header(void)
 {
     label_center(424, 58, 46, WHITE, "PS3 BOLADÃO");
     label_center(424, 112, 17, MUTED, "Seu PS3. Um novo nível.");
-    label(758, 34, 13, MUTED, "0.6.0");
+    label(758, 34, 13, MUTED, "0.6.1");
     panel(374, 140, 100, 2, CYAN, CYAN);
 }
 
@@ -1160,7 +1160,7 @@ static void nav(void)
         label(624, 42, 15, cpu_temp >= 75 || rsx_temp >= 75 ? WARNING : MUTED, temps);
     } else
         label(624, 42, 13, MUTED, "CPU/RSX: sem leitura");
-    label(758, 68, 13, MUTED, "0.6.0");
+    label(758, 68, 13, MUTED, "0.6.1");
 }
 
 static bool busy(Transfer state);
@@ -2252,7 +2252,7 @@ static void content(Transfer state)
             const char *status = match == -2 ? "Instalado neste PS3" :
                 match >= (int)PKGI_FIRST ? "X: ver pacote" :
                 match >= 0 ? "No catálogo do console" :
-                "Consulta (Wikidata)";
+                "Somente referência";
             label(573, 340, 13, CYAN, status);
             if (match >= 0) {
                 const Game *game = &catalog[match];
@@ -2269,7 +2269,7 @@ static void content(Transfer state)
             set_cover_target(match >= (int)PKGI_FIRST ? match : -1);
         }
         label(42, 409, 14, MUTED,
-              "L2/R2: plataforma | X: ver pacote (quando disponível) | Fichas Wikidata.");
+              "L2/R2: plataforma | X: ver pacote (quando disponível) | Fichas públicas.");
         return;
     }
     if (tab == HELP) {
@@ -2292,7 +2292,7 @@ static void content(Transfer state)
             label(112, y + 4, 18, WHITE, steps[i]);
         }
         label(42, 416, 14, LAVENDER,
-              "Catálogo público: fichas Wikidata. Baixe somente pacotes autorizados.");
+              "Catálogo público: fichas públicas. Baixe somente pacotes autorizados.");
         return;
     }
     label(42, 131, 21, WHITE, "Diagnóstico local");
@@ -2307,7 +2307,7 @@ static void content(Transfer state)
         for (unsigned i = 1; i < SOURCE_COUNT; ++i)
             library_total += sources[i - 1].count;
         snprintf(line, sizeof line,
-                 "Bibliotecas locais: %u título(s) importado(s) | Catálogo Wikidata: %u fichas",
+                 "Bibliotecas locais: %u título(s) importado(s) | Catálogo público: %u fichas",
                  library_total, (unsigned)COMMERCIAL_COUNT);
         label(42, 306, 14, MUTED, line);
     }
@@ -3008,7 +3008,7 @@ int main(void)
     FILE *welcome = NULL;
     const int video = tiny3d_Init(1024 * 1024);
     if (video < 0) return 1;
-    boot_log("PS3 BOLADAO 0.6.0-preview boot (log em buffer)");
+    boot_log("PS3 BOLADAO 0.6.1-preview boot (log em buffer)");
     boot_log("etapa 0 video: tiny3d_Init=%d", video);
     if (!boot_progress_to(0, 0, 1, "Ligando o vídeo")) goto shutdown;
     if (!boot_progress_to(0, 1, 1, "Vídeo pronto")) goto shutdown;
