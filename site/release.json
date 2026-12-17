@@ -1,9 +1,9 @@
 {
-  "version": "0.6.4",
+  "version": "0.6.5",
   "public": true,
-  "tag": "v0.6.4-preview",
-  "pkg": "PS3_BOLADAO_0_6_4_preview.pkg",
-  "zip": "PS3_BOLADAO_0_6_4_COMPLETO.zip",
-  "sha256": "cea75c65785c8826abee3f3df6d478a7cd278af7f35787b20763b788bb8a1ef7",
+  "tag": "v0.6.5-preview",
+  "pkg": "PS3_BOLADAO_0_6_5_preview.pkg",
+  "zip": "PS3_BOLADAO_0_6_5_COMPLETO.zip",
+  "sha256": "9733fcdf7f7403268472b55963557f0005f34d7f2b78f9cc8ad26bd20baa6a42",
   "direct": true
 }
