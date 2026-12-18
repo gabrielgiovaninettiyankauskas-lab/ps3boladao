@@ -85,7 +85,7 @@ def assets(build, package):
     # celula 24x36 renderizada em 26px, baseline em y=28: glifo claro,
     # peso adequado e respiro dentro da celula.
     font_path = ROOT / 'assets/NotoSans-SemiBold-latin.ttf'
-    font = ImageFont.truetype(str(font_path), size=26)
+    font = ImageFont.truetype(str(font_path), size=26, layout_engine=ImageFont.Layout.BASIC)
     rendered = {}
     glyphs = bytearray()
     advances = []
