@@ -1539,22 +1539,16 @@ static void generated_cover(const Game *game, unsigned index,
         label_center(x + w / 2, y + h / 2 - 10, 20, WHITE, initials);
         return;
     }
+    /* The title already appears below the image. Center a short placeholder
+       and give the status a distinct fixed row, even for very long names. */
     {
-        static const int sizes[] = {19, 16, 13, 11};
-        char lines[BOLADAO_NAME_LINES][128];
-        unsigned used = 0;
-        int size = boladao_name_font(game->name, (unsigned)(w - 16), 3,
-                                     sizes, 4, lines, &used);
-        if (!size) { size = 11; used = 1; lines[0][0] = 0; }
-        const int total_h = (int)used * (size + 4);
-        for (unsigned i = 0; i < used; ++i)
-            label_center(x + w / 2, y + (h - total_h) / 2 + (int)i * (size + 4),
-                         size, WHITE, lines[i]);
+        char fit[128];
+        boladao_fit_text(fit, sizeof fit, game->name, (unsigned)(w - 20) / boladao_font_advance(16));
+        label_center(x + w / 2, y + h / 2 - 18, 16, WHITE, fit);
+        label_center(x + w / 2, y + h - 22, 12, MUTED,
+                     online_requested == (int)index ? "Carregando capa" :
+                     index < GAME_COUNT && cover_attempted[index] ? "Capa indisponível" : "PKGi");
     }
-    if (online_requested == (int)index)
-        label_center(x + w / 2, y + h - 22, 12, MUTED, "buscando capa...");
-    else if (index < GAME_COUNT && cover_attempted[index])
-        label_center(x + w / 2, y + h - 22, 12, MUTED, "capa indisponível");
 }
 
 static void card(const Game *game, unsigned index, int x, bool focus)
@@ -2382,6 +2376,7 @@ static void draw_results(const unsigned *indices, unsigned count)
     if (!count) {
         label(42, 196, 19, MUTED, "Nenhum jogo encontrado.");
         set_visible_covers(NULL, 0);
+        set_cover_target(-1);
         return;
     }
     const unsigned first = selection / 5 * 5;
@@ -2443,8 +2438,8 @@ static void content(Transfer state)
         } else if (!count && tab == HOME && !pkgi_count) {
             panel(42, 172, 765, 76, 0x2b3d5cff, PANEL);
             pkgi_diag_lines(54, 182, 16);
-            label(54, 228, 14, MUTED,
-                  "Confira a biblioteca local do PKGi. Meus jogos mostra os instalados.");
+            label(54, 248, 14, MUTED,
+                  "Confira o catálogo PKGi. Meus jogos mostra os instalados.");
         } else if (!count)
             label(42, 182, 19, MUTED, tab == FAVORITES ?
                   "Nenhum favorito ainda. Triângulo marca um jogo." :
@@ -3658,7 +3653,7 @@ int main(void)
         panel(0, 0, 848, 512, 0x0a1023ff, 0x0d1526ff);
         nav();
         content(state);
-        if (*notice) label(42, 427, 14, WARNING, notice);
+        if (*notice) label(42, 436, 13, WARNING, notice);
         panel(32, 454, 785, 32, PANEL, PANEL);
         {
             int hx = 48;
