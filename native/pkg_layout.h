@@ -6,10 +6,30 @@
 #include <string.h>
 #include <stdio.h>
 #include <inttypes.h>
+#include <ctype.h>
+#include <stdbool.h>
 
 #define PKG_HEADER_BYTES 96
 #define PKG_SIZE_LIMIT (64ULL * 1024 * 1024 * 1024)
 #define PKG_RESERVE (256ULL * 1024 * 1024)
+
+static inline int pkg_protected_title(const char *title_id, const char *label)
+{
+    static const char *const ids[] = {
+        "BOLD00001", "NP00PKGI3", "BLUS31584", "BLES02219", "BLJM61327",
+        "NPEB02369", "NPUB31790", "NPUD20946", "NPED00070", "SLUS20946", "SLES52541",
+    };
+    for (unsigned i = 0; title_id && i < sizeof ids / sizeof ids[0]; ++i)
+        if (!strcmp(title_id, ids[i])) return true;
+
+    char name[128];
+    unsigned length = 0;
+    for (const unsigned char *p = (const unsigned char *)label;
+         p && *p && length < sizeof name - 1; ++p)
+        if (isalnum(*p)) name[length++] = (char)tolower(*p);
+    name[length] = 0;
+    return strstr(name, "sanandreas") != NULL;
+}
 
 static inline uint64_t pkg_space_needed(uint64_t size, uint64_t already_written)
 {
@@ -39,6 +59,17 @@ static inline int pkg_matches_title(const unsigned char *header, size_t length, 
 {
     return !*title || (length >= PKG_HEADER_BYTES && header[54] == '-' &&
         !memcmp(header + 55, title, 9) && header[64] == '_');
+}
+
+/* Compare actual filesystem length, not truncated 32-bit offsets. */
+static inline uint64_t pkg_checked_size(const unsigned char *header, size_t length,
+                                        uint64_t actual, uint64_t expected,
+                                        const char *title)
+{
+    if (!actual || !title || pkg_payload_length(header, length) != actual ||
+        (expected && expected != actual) || !pkg_matches_title(header, length, title))
+        return 0;
+    return actual;
 }
 
 static inline int pkg_content_range(const char *header, uint64_t offset, uint64_t size)

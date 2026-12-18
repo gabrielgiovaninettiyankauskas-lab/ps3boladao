@@ -15,7 +15,7 @@ typedef struct {
     const char *sha256;
 } Game;
 
-typedef enum { IDLE, CONNECTING, DOWNLOADING, COMPLETE, FAILED, PAUSED, EXPORTING, EXPORTED } TransferState;
+typedef enum { IDLE, CONNECTING, DOWNLOADING, VERIFYING, COMPLETE, FAILED, PAUSED, EXPORTING, EXPORTED } TransferState;
 typedef struct {
     TransferState state;
     uint64_t received, total, missing;
@@ -30,9 +30,13 @@ bool transfer_start(const Game *game);
 bool transfer_library(const char *url);
 bool transfer_cover(const char *url);
 bool transfer_export(const Game *game);
+bool protected_game(const Game *game);
+uint64_t exported_bytes(const Game *game);
+bool exported_package(const Game *game);
 bool installation_slot_free(const Game *game);
 void export_path(char *out, unsigned size, const Game *game);
 Transfer transfer_snapshot(void);
 void transfer_pause(void);
 void transfer_shutdown(void);
+bool request_native_installer(const Game *game);
 #endif

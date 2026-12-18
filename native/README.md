@@ -1,21 +1,25 @@
-# PS3 Boladão 0.4.2 · Prévia nativa
+# PS3 Boladão 0.5.4 · Prévia nativa
 
-## Abertura em etapas (0.4.2)
+## 0.5.4: busca como modo próprio, capas que chegam ou param, design clean e sem jogos embutidos
 
-A 0.4.1 mostrou tela azul sem menu no PS3 físico. A 0.4.2 abre em 8 etapas na thread principal, sem thread de startup. Cada etapa muda a cor de fundo, acende um bloco a mais e grava uma linha sincronizada em `/dev_hdd0/game/BOLD00001/USRDIR/boot.log`, somente na pasta do próprio app.
+A 0.4.3 travou em tela roxa sem PS; a 0.4.4 em tela preta com HEN; a 0.4.5 chegou ao vermelho puro mas sem o bloco branco e sem PS/Start após minutos. A 0.4.6 ficou no vermelho sem bloco: a `libtiny3d.a` do PS3DK v0.38.31 grava vértices no RSX com store de 8 bytes desalinhado (stride 20 com cor u32), congelando o hardware no primeiro quad. Na 0.4.7 o tiny3d/libfont são compilados da fonte vendorada em `native/tiny3d/` (stores voláteis de 4 bytes). A 0.4.7 abriu no PS3 físico; na 0.4.8 a escada de cores saiu e a abertura vai direto à tela de loading, mantendo a ordem provada e o log fora do caminho crítico. Acentos pt-BR vêm de fonte Latin-1 completa vendorada (Noto Sans Condensed SemiBold, OFL). Todo o 2D usa z=0 constante.
 
-| Etapa | Cor de fundo | O que faz |
+A 0.4.1 mostrou tela azul sem menu no PS3 físico; a 0.4.2 refez a abertura em 8 etapas diagnosticáveis. A 0.4.3 mantém essas etapas na thread principal, sem thread de startup, e as apresenta na tela de carregamento futurista do Boladão: porcentagem grande em dígitos neon (independente da fonte), barra com gradiente e marcas de etapa, nome da etapa e detalhe real (contagens). A porcentagem é honesta: cada etapa ocupa uma faixa fixa da barra e o número só avança pelo trabalho já feito. X pula a animação; Start ou Círculo volta ao XMB durante a abertura e no menu; o botão PS continua valendo.
+
+Avisos não fatais da abertura são coletados e mostrados numa tela de erro futurista ao chegar em 100%, com código `BOL-BOOT-NN`, etapa e explicação; X continua para o menu. Tudo também vai para `/dev_hdd0/game/BOLD00001/USRDIR/boot.log`, somente na pasta do próprio app. PKGi ausente é opcional e não vira erro. Se o vídeo falhar (`BOL-BOOT-01`), não há como desenhar: o erro vai para o log e o app sai com código 1.
+
+| Etapa | Porcentagem | O que faz |
 | --- | --- | --- |
-| 0 | azul-arroxeado | vídeo (primeira tela, antes de qualquer leitura) |
-| 1 | azul-marinho | fonte e capas |
-| 2 | verde-escuro | controle e callback do sistema |
-| 3 | marrom | jogos instalados |
-| 4 | roxo-escuro | bibliotecas locais |
-| 5 | vinho | jogos do PKGi |
-| 6 | petróleo | favoritos e fila |
-| 7 | azul-noite | menu |
+| 0 | 0–8% | vídeo (primeira tela, antes de qualquer leitura) |
+| 1 | 8–16% | controle e callback do sistema |
+| 2 | 16–24% | fonte, capas, disco e log |
+| 3 | 24–38% | jogos instalados |
+| 4 | 38–62% | bibliotecas locais (sub-progresso por fonte) |
+| 5 | 62–84% | catálogo PKGi |
+| 6 | 84–93% | favoritos e fila |
+| 7 | 93–100% | armazenamento e menu |
 
-Se travar, fotografe a tela: a cor e os blocos acesos dizem a etapa. Start ou Círculo volta ao XMB durante a abertura e no menu; o botão PS continua valendo. O menu abre mesmo sem rede, sem catálogo, com catálogo corrompido ou sem PKGi. Rollback: reinstale o PKG da 0.4.1 por cima; os dados privados do app ficam na mesma pasta `BOLD00001`.
+Se travar, fotografe a tela: a porcentagem, a etapa e os blocos acesos dizem onde parou. O menu abre mesmo sem rede, sem catálogo, com catálogo corrompido ou sem PKGi. Rollback: reinstale o PKG da 0.4.2 por cima; os dados privados do app ficam na mesma pasta `BOLD00001`.
 
 ## Homologação em console
 
@@ -49,13 +53,12 @@ O build gera primeiro o ELF e depois a estrutura do pacote. O SELF para ensaio n
 
 - PS3DK v0.38.31 e PSL1GHT. Runtime homebrew e ferramentas de compilação. https://github.com/FirebirdTA01/PS3DK e https://github.com/ps3dev/PSL1GHT
 - Tiny3D e libfont3d, de Hermes. Bibliotecas gráficas empacotadas pelo SDK. Licença do PSL1GHT conforme o projeto Tiny3D. https://github.com/granberro/tiny3d
-- Pillow e Aileron Regular. Geração do ícone e dos glifos rasterizados. https://pillow.readthedocs.io/ e https://www.dotcolon.net/font/aileron
-- Backrooms: Fluorescent e Dirt Rich, de daedra000, e Nebulega, de Gadega. As páginas de publicação estão no catálogo.
+- Pillow e Noto Sans Condensed SemiBold (subset Latin-1 em native/assets/, licença OFL). Geração do ícone e dos glifos rasterizados.
 
 ## Jogos do PKGi na prévia 0.4.0
 
 Atualize a lista no PKGi e reabra o Boladão. Em Jogos do PKGi, o app lê pkgi_games.txt e as entradas marcadas como jogo em pkgi.txt, com o formato local do PKGi. O limite é de 8.192 linhas de jogos antes da deduplicação. Escolhe uma versão por título, com prioridade aos links elegíveis e ao SHA-256 quando disponível.
 
-Use X para ver os detalhes. A capa do GameTDB é consultada pelo ID do título aberto, com limite de 384 KiB. A ausência de capa mantém um cartão legível. Em Meus jogos, a arte vem do ICON0.PNG do título já instalado no próprio console. Quadrado atualiza a lista de instalados.
+Use X para ver os detalhes. A capa do GameTDB é consultada pelo ID do título aberto, com limite de 256 KiB. A ausência de capa mantém um cartão legível. Em Meus jogos, a arte vem do ICON0.PNG do título já instalado no próprio console. Quadrado atualiza a lista de instalados.
 
 Links HTTPS diretos do catálogo local, marcados com o campo RAP vazio, podem usar a fila do Boladão. A instalação é confirmada no Gerenciador de Pacotes e o jogo abre pelo menu Jogo quando o console aceita o pacote. O Boladão não escreve na pasta do PKGi e não grava chaves ou licenças. Preserve o backup do GTA San Andreas antes do primeiro teste.
