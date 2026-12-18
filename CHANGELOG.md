@@ -178,3 +178,8 @@
 ## 0.7.0 (prévia)
 - Biblioteca PKGi completa, controles de pesquisa corrigidos, capas sob demanda, carregamento com retrato e tipografia proporcional.
 - Preserva os mecanismos de download, preparação e encerramento da 0.6.9.
+
+## 0.7.1 — Fila de downloads e favoritos
+- Alternância segura de transferências, fila selecionável e retomada sem duplicação.
+- Retorno à busca, favoritos pelo triângulo e foco na ação Jogar.
+- Instruções explícitas de lançamento pelo XMB para títulos NP; validação do PS3 preservada.

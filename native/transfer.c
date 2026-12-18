@@ -321,15 +321,27 @@ static void *download(void *argument)
         }
         offset = resumable(game, temporary, metadata, etag, &original_total);
         value.received = offset;
-        value.total = original_total;
+        value.total = original_total ? original_total : game->expected_size;
         if (!offset) {
-            FILE *existing_partial = fopen(temporary, "rb");
-            if (existing_partial) {
-                fclose(existing_partial);
-                value.code = 24;
-                goto done;
+            /* A pause before the first byte can leave an empty .part. It
+               contains no downloaded data and must not block retry. Never
+               truncate a nonempty or unverified partial. */
+            CellFsStat info;
+            if (cellFsStat(temporary, &info) == 0) {
+                if (!S_ISREG(info.st_mode) || info.st_size != 0) {
+                    value.received = (uint64_t)info.st_size;
+                    value.total = game->expected_size;
+                    value.code = 24;
+                    goto done;
+                }
+            } else {
+                FILE *existing_partial = fopen(temporary, "rb");
+                if (existing_partial) {
+                    fclose(existing_partial);
+                    value.code = 24;
+                    goto done;
+                }
             }
-            if (package_bytes(game, true)) { value.code = 24; goto done; }
         }
     } else snprintf(temporary, sizeof temporary, "%s/%s", APP_DATA,
                     cover_request ? "cover.incoming.jpg" : "library.incoming");
@@ -651,7 +663,9 @@ static bool start_worker(const Game *game, bool exporting)
     }
     if (game) cover_request = false;
     atomic_store(&stop, false);
-    publish((Transfer){.state = exporting ? EXPORTING : CONNECTING});
+    publish((Transfer){.state = exporting ? EXPORTING : CONNECTING,
+        .received = game && !exporting ? package_bytes(game, true) : 0,
+        .total = game && !exporting ? game->expected_size : 0});
     /* O padrao do pthread neste SDK e 64 KiB; download/exportacao usam
        buffers de 32 KiB e hash de 16 KiB na pilha, alem das bibliotecas
        de rede. 512 KiB da margem real e e honrado pelo shim do librt. */
