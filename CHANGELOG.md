@@ -174,3 +174,7 @@
 ## 0.6.9 (prévia)
 - Corrige callback de saída e espera sem limite do RSX; desativa atalho experimental até validação física.
 - Preserva PKGs e cataloga diagnóstico de encerramento.
+
+## 0.7.0 (prévia)
+- Biblioteca PKGi completa, controles de pesquisa corrigidos, capas sob demanda, carregamento com retrato e tipografia proporcional.
+- Preserva os mecanismos de download, preparação e encerramento da 0.6.9.

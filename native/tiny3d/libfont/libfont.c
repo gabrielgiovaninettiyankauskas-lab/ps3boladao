@@ -272,6 +272,20 @@ void SetCurrentFont(int nfont)
     font_datas.current_font = nfont;
 }
 
+/* Keep the existing glyph textures and quads; only change pen advance.
+   The generated atlas is left-aligned and every width is bounded by its cell. */
+void SetFontAdvanceTable(const unsigned char *widths, int first, int last)
+{
+    if (!widths || first < 0 || last > 255 || last < first || font_datas.number_of_fonts <= 0) return;
+    for (int i = first; i <= last; ++i) {
+        int w = widths[i - first];
+        if (w < 1) w = 1;
+        if (w > font_datas.fonts[font_datas.current_font].w)
+            w = font_datas.fonts[font_datas.current_font].w;
+        font_datas.fonts[font_datas.current_font].fw[i] = w;
+    }
+}
+
 void SetFontSize(int sx, int sy)
 {
     if(sx < 8) sx = 8;

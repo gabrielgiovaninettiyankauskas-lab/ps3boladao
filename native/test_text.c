@@ -102,6 +102,8 @@ int main(void)
         /* Teclas de acao largas: texto cabe na caixa de 112px a 15px. */
         assert(boladao_text_fits(6, 15, 112));
     }
+    assert(boladao_font_advance(10) == 8);
+    assert(!boladao_text_fits(34, 10, 268));
     puts("texto: acentos pt-BR, inválidos e truncamento OK");
     return 0;
 }

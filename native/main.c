@@ -8,6 +8,7 @@
 #include "text_encoding.h"
 #include "search_suggest.h"
 #include "search_mode.h"
+#include "ui_navigation.h"
 #include "cover_url.h"
 #include <cell/sysutil_oskdialog.h>
 #include <sys/memory.h>
@@ -51,6 +52,11 @@ static const struct { const char *key, *us, *eu; } cover_map[] = {
 static unsigned char bitmap[] = {
 #include "font.h"
 };
+static const unsigned char font_advances[] = {
+#include "font-advance.h"
+};
+#define BOOT_ART_SIZE 320
+static unsigned char *boot_art;
 #define BUNDLED_COUNT 0
 #define SOURCE_COUNT 11
 #define PKGI_FIRST (BUNDLED_COUNT + (SOURCE_COUNT - 1) * LIBRARY_LIMIT)
@@ -68,7 +74,7 @@ static const uint32_t palette[] = {0x5b6ee1ff, 0x2e7f8fff, 0x6b5b95ff};
 typedef enum { HOME, LIBRARY, SEARCH, FAVORITES, DOWNLOADS, INSTALLED, STORAGE,
                CLEANUP, SOURCES, PKGI, COMMERCIAL, HELP, DIAG, PAGE_COUNT } Page;
 static const char *tabs[] = {
-    "Biblioteca", "Fontes importadas", "Pesquisar", "Favoritos", "Downloads", "Meus jogos",
+    "PKGi", "Fontes importadas", "Pesquisar", "Favoritos", "Downloads", "Meus jogos",
     "Armazenamento", "Limpeza", "Bibliotecas", "Jogos do PKGi", "Referência", "Tutorial", "Meu PS3"
 };
 static char library_names[SOURCE_COUNT][48] = {
@@ -107,6 +113,8 @@ static unsigned installed_count, selection, tab, previous_tab;
 static unsigned download_return_page, download_return_selection, download_return_library;
 static bool download_return;
 static int selected_game = -1, active_game = -1, cleanup = -1;
+static unsigned cleanup_indices[GAME_COUNT], cleanup_count;
+static void refresh_cleanup(void);
 static unsigned variant_selection;
 static int variant_for = -1;
 static unsigned pending[QUEUE_LIMIT + 1], pending_count;
@@ -114,6 +122,7 @@ static bool cancel_active, start_after_cover;
 static int deferred_game = -1, auto_install_prompt = -1;
 static bool edition_hint[PKGI_LIMIT];
 static void on_input(unsigned primary, unsigned buttons);
+static void set_visible_covers(const int *list, unsigned count);
 static bool favorites[GAME_COUNT], installed_readable, quit, loaded_storage, exit_confirm;
 static bool font_ready, pad_ready, callback_ready;
 static FILE *boot_log_file;
@@ -166,7 +175,7 @@ static signed char highlight_cache[GAME_COUNT];
 static unsigned list_generation = 1;
 static unsigned platform_filter = PKGI_PS3;
 static unsigned platform_counts[4], pkgi_platform_total[4];
-static bool platform_focus, available_only = true;
+static bool platform_focus, available_only = false;
 static const char *installed_variant_id[PKGI_LIMIT];
 static void index_installed_variants(void);
 static int installed_after_handoff = -1;
@@ -479,8 +488,17 @@ static void label(int x, int y, int size, uint32_t color, const char *utf8)
     char display[180];
     boladao_utf8_to_latin1(display, sizeof display, utf8);
     /* Proporcao limpa (pedido fisico): glifo mais largo, sem alongar. */
-    SetFontSize(size * 2 / 3, size);
+    SetFontSize((int)boladao_font_advance(size), size);
     SetFontColor(color, 0);
+    if (x >= 807) return;
+    if (x < 0) x = 0;
+    unsigned actual = 0;
+    for (unsigned i = 0; display[i]; ++i) {
+        unsigned ch = (unsigned char)display[i];
+        unsigned step = boladao_font_advance(size) * font_advances[ch - 32] / 24;
+        if (actual + step + 2 > (unsigned)(807 - x)) { display[i] = 0; break; }
+        actual += step;
+    }
     DrawString(x, y, display);
 }
 
@@ -644,10 +662,12 @@ static void tri(float x1, float y1, float x2, float y2, float x3, float y3,
 
 static unsigned text_width_est(int size, const char *utf8)
 {
-    unsigned chars = 0;
-    for (const unsigned char *p = (const unsigned char *)utf8; *p; ++p)
-        if ((*p & 0xc0) != 0x80) ++chars;
-    return chars * (unsigned)(size * 2 / 3);
+    char display[180];
+    boladao_utf8_to_latin1(display, sizeof display, utf8);
+    unsigned width = 0;
+    for (const unsigned char *p = (const unsigned char *)display; *p; ++p)
+        width += boladao_font_advance(size) * font_advances[*p - 32] / 24;
+    return width;
 }
 
 static void label_center(int center_x, int y, int size, uint32_t color,
@@ -799,38 +819,49 @@ static void draw_percent(unsigned percent, float center_x, float y)
 
 static void boot_header(void)
 {
-    label_center(424, 58, 46, WHITE, "PS3 BOLADÃO");
-    label_center(424, 112, 17, MUTED, "Seu PS3. Um novo nível.");
-    label(758, 34, 13, MUTED, "0.6.9");
-    panel(374, 140, 100, 2, CYAN, CYAN);
+    label_center(424, 58, 42, WHITE, "PS3 BOLADÃO");
+    label_center(424, 112, 17, MUTED, "Diagnóstico de inicialização");
 }
 
 static void draw_boot_screen(unsigned stage, unsigned percent, const char *detail)
 {
     if (stage >= BOOT_STAGES) stage = BOOT_STAGES - 1;
-    boot_background(stage, false);
-    boot_header();
-    panel(164, 164, 520, 252, 0x223350ff, 0x223350ff);
-    panel(165, 165, 518, 250, 0x121e33ff, 0x101a2cff);
-    label_center(424, 184, 20, WHITE, boot_names[stage]);
-    draw_percent(percent, 424, 216);
-    if (detail && *detail) label_center(424, 314, 15, MUTED, detail);
-    const float bar_x = 204, bar_y = 350, bar_w = 440, bar_h = 8;
-    panel(bar_x, bar_y, bar_w, bar_h, 0x24344fff, 0x24344fff);
-    const float filled = bar_w * (percent > 100 ? 100 : percent) / 100.0f;
-    if (filled > 0)
-        panel(bar_x, bar_y, filled, bar_h, CYAN, 0x4fa8c9ff);
-    for (unsigned i = 0; i < BOOT_STAGES; ++i) {
-        const bool lit = percent >= boot_stage_end[i];
-        const bool current = i == stage && !lit;
-        const uint32_t color = lit ? CYAN : current ? WHITE : 0x2b3d5cff;
-        panel(204 + 56 * (int)i, 376, 44, 4, color, color);
+    frame_begin(0xff10131c);
+    panel(0, 0, 848, 512, 0x121725ff, 0x10131cff);
+    panel(42, 37, 764, 2, 0xd5ad72ff, 0xd5ad72ff);
+    label(48, 57, 15, 0xd5ad72ff, "PS3  /  BOLADÃO");
+    label(754, 57, 13, MUTED, "0.7.0");
+    if (boot_art) {
+        panel(476, 94, 330, 330, 0xd5ad72ff, 0x544738ff);
+        tiny3d_SetTexture(0, tiny3d_TextureOffset(boot_art), BOOT_ART_SIZE, BOOT_ART_SIZE,
+                          BOOT_ART_SIZE * 4, TINY3D_TEX_FORMAT_A8R8G8B8, 1);
+        tiny3d_SetPolygon(TINY3D_QUADS);
+        tiny3d_VertexPos(481,99,0); tiny3d_VertexColor(WHITE); tiny3d_VertexTexture(0,0);
+        tiny3d_VertexPos(801,99,0); tiny3d_VertexColor(WHITE); tiny3d_VertexTexture(1,0);
+        tiny3d_VertexPos(801,419,0); tiny3d_VertexColor(WHITE); tiny3d_VertexTexture(1,1);
+        tiny3d_VertexPos(481,419,0); tiny3d_VertexColor(WHITE); tiny3d_VertexTexture(0,1);
+        tiny3d_End();
+    } else {
+        panel(476,94,330,330,0x242a35ff,0x171b25ff);
+        label_center(641,224,32,WHITE,"BOLADÃO");
     }
-    char line[64];
-    snprintf(line, sizeof line, "Etapa %u de %u", stage + 1, BOOT_STAGES);
-    label_center(424, 438, 14, MUTED, line);
-    label_center(424, 464, 14, MUTED,
-                 "X  Pular animação    Start ou Círculo  Voltar ao XMB");
+    label(48, 116, 42, WHITE, "BOLADÃO");
+    label(48, 171, 20, MUTED, "Preparando sua biblioteca");
+    char value[8]; snprintf(value, sizeof value, "%u%%", percent > 100 ? 100 : percent);
+    if (font_ready) label(48, 215, 62, WHITE, value);
+    else draw_percent(percent, 244, 215);
+    label(50, 298, 19, 0xd5ad72ff, boot_names[stage]);
+    if (detail && *detail) {
+        char fit[128]; boladao_fit_text(fit, sizeof fit, detail, 42);
+        label(50, 328, 15, MUTED, fit);
+    }
+    panel(50, 372, 392, 8, 0x303542ff, 0x303542ff);
+    float filled = 392.0f * (percent > 100 ? 100 : percent) / 100.0f;
+    if (filled > 0) panel(50, 372, filled, 8, 0xd5ad72ff, 0xb58b55ff);
+    char line[64]; snprintf(line, sizeof line, "Etapa %u de %u", stage + 1, BOOT_STAGES);
+    label(50, 392, 14, MUTED, line);
+    panel(42, 446, 764, 1, 0x303542ff, 0x303542ff);
+    label(50, 463, 15, MUTED, "X  Pular animação     Start ou Círculo  Sair");
     ++boot_anim_frame;
     tiny3d_Flip();
 }
@@ -1158,7 +1189,8 @@ static bool catalog_cover(const Game *game, unsigned slot, float x, float y, flo
 
 static bool known_license_error(const Game *game)
 {
-    return reported_license_failure(game->title_id);
+    /* O catálogo PKGi não é bloqueado por relatos históricos de uma edição. */
+    return game < catalog + PKGI_FIRST && reported_license_failure(game->title_id);
 }
 static bool reported_playable(const Game *game)
 {
@@ -1272,14 +1304,12 @@ static unsigned game_list(unsigned *indices)
     unsigned count = 0;
     const bool showcase = tab == HOME || tab == PKGI || tab == SEARCH ||
                           tab == FAVORITES;
-    const unsigned start = tab == PKGI ? PKGI_FIRST : BUNDLED_COUNT;
+    const unsigned start = PKGI_FIRST;
     const unsigned limit = showcase ? PKGI_FIRST + pkgi_count : PKGI_FIRST;
     for (unsigned i = start; i < limit; ++i) {
         const Game *game = &catalog[i];
         if (!game->id || known_license_error(game)) continue;
-        const unsigned platform = local_platform(i);
-        if (showcase && tab != FAVORITES && platform != platform_filter) continue;
-        if (showcase && !local_visible(i, tab == PKGI, available_only && tab != FAVORITES)) continue;
+        if (showcase && !local_visible(i, true, false)) continue;
         if (duplicate[i]) continue;
         const unsigned source = game_library(game);
         if (tab == LIBRARY && library_filter) {
@@ -1359,8 +1389,8 @@ static void nav(void)
     panel(42, 26, 764, 72, 0x18263fff, 0x141f33ff);
     panel(42, 97, 764, 1, 0x2b3d5cff, 0x2b3d5cff);
     label(62, 34, 30, WHITE, "PS3 BOLADÃO");
-    label(64, 68, 14, MUTED, "Seu PS3. Um novo nível.");
-    label(392, 36, 22, WHITE, tab == HOME && available_only ? "Seleção" : tabs[tab]);
+    label(64, 68, 14, MUTED, "Biblioteca local de jogos");
+    label(390, 36, 22, WHITE, tabs[tab]);
     char storage[70], size[32];
     if (loaded_storage) {
         format_size(size, sizeof size, free_bytes);
@@ -1374,7 +1404,7 @@ static void nav(void)
         label(624, 42, 15, cpu_temp >= 75 || rsx_temp >= 75 ? WARNING : MUTED, temps);
     } else
         label(624, 42, 13, MUTED, "CPU/RSX: sem leitura");
-    label(758, 68, 13, MUTED, "0.6.9");
+    label(758, 68, 13, MUTED, "0.7.0");
 }
 
 static bool busy(Transfer state);
@@ -1393,6 +1423,23 @@ static void queue_save(bool completed)
 
 static void queue_load(void)
 {
+    /* One-time backup of the previous queue, including hidden legacy sources.
+       Do not alter saved games or any files outside the app. */
+    struct stat backup_info;
+    if (stat(APP_DATA "/queue.before070.txt", &backup_info)) {
+        FILE *old = fopen(APP_DATA "/queue.txt", "rb");
+        if (old) {
+            FILE *backup = fopen(APP_DATA "/queue.before070.tmp", "wb");
+            if (backup) {
+                char buf[512]; size_t n; bool ok = true;
+                while ((n = fread(buf, 1, sizeof buf, old)) != 0)
+                    if (fwrite(buf, 1, n, backup) != n) { ok = false; break; }
+                ok = ok && !ferror(old);
+                if (!fclose(backup) && ok) rename(APP_DATA "/queue.before070.tmp", APP_DATA "/queue.before070.txt");
+            }
+            fclose(old);
+        }
+    }
     FILE *file = fopen(APP_DATA "/queue.txt", "rb");
     if (!file) return;
     char row[80], id[48];
@@ -1444,9 +1491,9 @@ static int label_name_full(int x, int y, unsigned box_px, unsigned max_lines,
                                  lines, &used);
     if (!size) {
         size = sizes[count - 1];
-        used = boladao_wrap_name(name, box_px / (unsigned)(size * 2 / 3),
+        used = boladao_wrap_name(name, box_px / boladao_font_advance(size),
                                  max_lines, lines);
-        if (!used) { boladao_fit_text(lines[0], sizeof lines[0], name, box_px / (unsigned)(size * 2 / 3)); used = 1; }
+        if (!used) { boladao_fit_text(lines[0], sizeof lines[0], name, box_px / boladao_font_advance(size)); used = 1; }
     }
     for (unsigned i = 0; i < used; ++i)
         label(x, y + (int)i * (size + 3), size, color, lines[i]);
@@ -1522,7 +1569,7 @@ static void card(const Game *game, unsigned index, int x, bool focus)
         char meta[64], size[32];
         if (game->expected_size) format_size(size, sizeof size, game->expected_size);
         else snprintf(size, sizeof size, "tamanho a consultar");
-        snprintf(meta, sizeof meta, "%s  |  %s",
+        snprintf(meta, sizeof meta, "PS%u  |  %s  |  %s", local_platform(index),
                  game->region && *game->region ? game->region : "ALL", size);
         label(x + 12, 314, 13, LAVENDER, meta);
     }
@@ -1644,7 +1691,6 @@ static void prepare_variant_selection(void)
             }
             if (!game_installed(game) && !ready_bytes(game)) {
                 for (unsigned i = 0; i < vcount; ++i) {
-                    if (reported_license_failure(variants[i]->id)) continue;
                     Game probe = *game;
                     probe.id = variants[i]->local_id; probe.title_id = variants[i]->id;
                     probe.expected_size = variants[i]->bytes;
@@ -1664,6 +1710,8 @@ static void prepare_variant_selection(void)
 static void details(void)
 {
     prepare_variant_selection();
+    const int wanted = selected_game;
+    set_visible_covers(&wanted, 1);
     const Game *game = &catalog[selected_game];
     panel(40, 125, 225, 286, 0x18263fff, 0x121e33ff);
     if (!catalog_cover(game, 0, 60, 140, 184.89f, 104))
@@ -1702,7 +1750,7 @@ static void details(void)
                      v->lang == PKGI_LANG_PT ? "Português indicado" :
                      v->lang == PKGI_LANG_EN ? "Inglês provável" : "Idioma não informado",
                      v->region, size,
-                     reported_license_failure(v->id) ? "Erro relatado" : "Não testado");
+                     title_installed(v->id) ? "Instalado" : "Não testado");
             static const int row_sizes[] = {14, 12, 10};
             label_name_full(294, y + 2, 496, 1, row_sizes, 3,
                             focus ? WHITE : LAVENDER, line);
@@ -2046,6 +2094,9 @@ static void open_search_editor(void)
     search_results_before = search_results;
     search_editing = true;
     search_focus = true;
+    suggestion_focus = false;
+    set_visible_covers(NULL, 0);
+    set_cover_target(-1);
     keyboard_selection = 0;
     suggestion_selection = 0;
 }
@@ -2164,7 +2215,8 @@ static void game_row(const Game *game, unsigned index, unsigned slot,
     snprintf(meta, sizeof meta, "%s  |  %s  |  %s",
              game->region && *game->region ? game->region : "ALL", size,
              game_status(game, index));
-    label(text_x, y + h - 20, 13, focus ? CYAN : LAVENDER, meta);
+    char fit_meta[80]; boladao_fit_text(fit_meta, sizeof fit_meta, meta, (unsigned)avail / boladao_font_advance(13));
+    label(text_x, y + h - 20, 13, focus ? CYAN : LAVENDER, fit_meta);
     action_button(x + w - 122, y + (h - 26) / 2, 112, game);
 }
 
@@ -2173,22 +2225,17 @@ static void game_row(const Game *game, unsigned index, unsigned slot,
 static void search_box(void)
 {
     const bool focused = search_focus && !search_editing;
-    panel(42, 136, 500, 32, focused ? CYAN : 0x2b3d5cff,
+    panel(42, 136, 568, 32, focused ? CYAN : 0x2b3d5cff,
           focused ? CYAN : 0x2b3d5cff);
-    panel(43, 137, 498, 30, 0x101a2cff, 0x101a2cff);
-    static const int ring[8][2] = {{0,-7},{5,-5},{7,0},{5,5},
-                                   {0,7},{-5,5},{-7,0},{-5,-5}};
+    panel(44, 138, 564, 28, focused ? 0x243c58ff : 0x101a2cff, 0x101a2cff);
+    static const int ring[8][2] = {{0,-7},{5,-5},{7,0},{5,5},{0,7},{-5,5},{-7,0},{-5,-5}};
     for (unsigned i = 0; i < 8; ++i)
         panel(66 + ring[i][0] - 2, 152 + ring[i][1] - 2, 4, 4, CYAN, CYAN);
     panel(72, 158, 7, 3, CYAN, CYAN);
-    char line[80];
-    if (*search)
-        snprintf(line, sizeof line, "Pesquisar: %s", search);
-    else
-        snprintf(line, sizeof line, "Pesquisar jogo...");
+    char line[128];
+    boladao_fit_text(line, sizeof line, *search ? search : "Pesquisar jogo...", 40);
     label(88, 144, 15, *search || focused ? WHITE : MUTED, line);
-    if (focused)
-        label(392, 144, 13, CYAN, "X  Escrever");
+    if (focused) label(520, 144, 13, CYAN, "X  Editar");
 }
 
 static void platform_tabs(void)
@@ -2227,10 +2274,11 @@ static void platform_tabs(void)
 
 static void search_header(unsigned count, const char *right)
 {
-    (void)count;
-    platform_tabs();
+    char line[80];
+    snprintf(line, sizeof line, "%u jogos no PKGi   |   %u resultados", pkgi_count, count);
+    label(42, 110, 16, WHITE, line);
     search_box();
-    label(640, 143, 15, LAVENDER, right);
+    label(630, 144, 15, LAVENDER, right);
 }
 
 /* Modo de escrita: teclado na tela + sugestoes top10 ao vivo.
@@ -2291,8 +2339,9 @@ static void draw_search_editor(const unsigned *indices, unsigned count)
     label(518, 188, 14, MUTED, *search ? "Sugestões (L2/R2)" : "Comece a escrever");
     if (*search && !n)
         label(518, 216, 15, MUTED, "Nenhum jogo com esse nome.");
-    for (unsigned i = 0; i < n; ++i) {
-        const int y = 210 + 24 * (int)i;
+    const unsigned start = suggestion_selection >= 8 ? suggestion_selection - 7 : 0;
+    for (unsigned i = start; i < n && i < start + 8; ++i) {
+        const int y = 210 + 24 * (int)(i - start);
         const bool focus = i == suggestion_selection;
         panel(518, y, 288, 22,
               focus && suggestion_focus ? CYAN : 0x2b3d5cff,
@@ -2341,7 +2390,7 @@ static void draw_results(const unsigned *indices, unsigned count)
     for (unsigned i = first; i < first + 5 && i < count; ++i, ++shown) {
         const int y = 172 + 47 * (int)(i - first);
         game_row(&catalog[indices[i]], indices[i], i - first,
-                 42, y, 765, 45, i == selection, true);
+                 42, y, 765, 45, i == selection && !search_focus, true);
         visible[shown] = indices[i] >= PKGI_FIRST ? (int)indices[i] : -1;
     }
     set_visible_covers(visible, shown);
@@ -2367,13 +2416,9 @@ static void content(Transfer state)
         if (searching_now()) { draw_results(indices, count); return; }
         if (tab == PKGI || tab == HOME || (tab == SEARCH && pkgi_count)) {
             char line[150];
-            platform_tabs();
-            search_box();
-            /* Sem sobreposicao (foto fisica 0.5.1): so a pagina aqui;
-               Esq/Dir ja esta nas instrucoes do rodape da vitrine. */
             snprintf(line, sizeof line, "Página %u/%u",
                      count ? selection / 3 + 1 : 0, (count + 2) / 3);
-            label(660, 143, 15, LAVENDER, line);
+            search_header(count, line);
         } else if (tab == SEARCH || tab == LIBRARY) {
             char line[96];
             snprintf(line, sizeof line, "%.27s | %u jogos | Página %u/%u",
@@ -2393,14 +2438,13 @@ static void content(Transfer state)
         } else label(42, 121, 18, WHITE, "Seus favoritos");
         if (!count && (tab == PKGI || tab == HOME || tab == SEARCH) && pkgi_count) {
             panel(42, 172, 765, 76, 0x2b3d5cff, PANEL);
-            label(54, 188, 16, MUTED, available_only ? "Nenhum candidato nesta aba ou pesquisa." : "Nenhuma ficha local nesta plataforma ou busca.");
-            char refs[128]; snprintf(refs, sizeof refs, "Triângulo: %u fichas de referência (não são downloads).", public_counts[platform_filter]);
-            label(54, 218, 14, CYAN, refs);
+            label(54, 188, 16, MUTED, "Nenhum jogo encontrado.");
+            label(54, 218, 14, CYAN, "Quadrado ou Cima: pesquisar novamente.");
         } else if (!count && tab == HOME && !pkgi_count) {
             panel(42, 172, 765, 76, 0x2b3d5cff, PANEL);
             pkgi_diag_lines(54, 182, 16);
             label(54, 228, 14, MUTED,
-                  "Triângulo abre a referência. Meus jogos mostra os instalados.");
+                  "Confira a biblioteca local do PKGi. Meus jogos mostra os instalados.");
         } else if (!count)
             label(42, 182, 19, MUTED, tab == FAVORITES ?
                   "Nenhum favorito ainda. Triângulo marca um jogo." :
@@ -2423,17 +2467,15 @@ static void content(Transfer state)
         {
             /* Capas dos cards visiveis: fila de busca com debounce. */
             int wanted[3] = {-1, -1, -1};
-            if (tab == HOME || tab == PKGI || tab == SEARCH || tab == LIBRARY)
+            if (tab == HOME || tab == PKGI || tab == SEARCH || tab == FAVORITES)
                 for (unsigned i = first; i < first + 3 && i < count; ++i)
                     if (indices[i] >= PKGI_FIRST)
                         wanted[i - first] = (int)indices[i];
             set_visible_covers(wanted, 3);
         }
         if (tab == HOME || tab == PKGI || tab == SEARCH) {
-            label(42, 402, 13, LAVENDER, "L2/R2: consoles | Quadrado: busca | R3: versões");
-            label(42, 419, 13, CYAN, available_only ?
-                  "Select: catálogo local | Triângulo: referência" :
-                  "Select: seleção sugerida | Triângulo: referência");
+            label(42, 402, 14, LAVENDER, "Cima: pesquisa  |  Quadrado: buscar  |  R3: detalhes");
+            label(42, 420, 13, MUTED, "Catálogo PKGi completo, edições agrupadas pelo título.");
         }
         return;
     }
@@ -2468,18 +2510,14 @@ static void content(Transfer state)
     }
     if (tab == CLEANUP) {
         label(42, 117, 17, MUTED, "Remova arquivos parciais gerados pelo PS3 BOLADÃO.");
-        static unsigned indices[GAME_COUNT];
-        unsigned count = 0;
-        for (unsigned j = BUNDLED_COUNT; j < GAME_COUNT; ++j)
-            if (catalog[j].id && package_bytes(&catalog[j], true))
-                indices[count++] = j;
-        for (unsigned i = 0; i < 5 && selection / 5 * 5 + i < count; ++i) {
-            const unsigned index = indices[selection / 5 * 5 + i];
+        for (unsigned i = 0; i < 5 && selection / 5 * 5 + i < cleanup_count; ++i) {
+            const unsigned index = cleanup_indices[selection / 5 * 5 + i];
             int y = 151 + 43 * (int)i;
             char size[32];
             format_size(size, sizeof size, package_bytes(&catalog[index], true));
             panel(42, y, 765, 38, selection / 5 * 5 + i == selection ? 0x30466aff : PANEL, PANEL);
-            label(52, y + 7, 16, WHITE, catalog[index].name);
+            char name[128]; boladao_fit_text(name, sizeof name, catalog[index].name, 53);
+            label(52, y + 7, 16, WHITE, name);
             label(653, y + 7, 16, CYAN, size);
         }
         label(42, 380, 15, LAVENDER, "Para remover um jogo instalado: XMB > Jogo > Triângulo > Excluir.");
@@ -2584,7 +2622,7 @@ static void content(Transfer state)
     if (tab == HELP) {
         const char *steps[] = {
             "L1 e R1 trocam de seção. X confirma. Círculo volta.",
-            "Na vitrine e em Jogos do PKGi, escolha um jogo com capa.",
+            "Na biblioteca PKGi, escolha o jogo ou pesquise com Cima/X.",
             "Pressione X para baixar e acompanhe em Downloads.",
             "Mantenha o aplicativo aberto durante o download.",
             "Instale pelo Gerenciador de Pacotes no XMB.",
@@ -2601,7 +2639,7 @@ static void content(Transfer state)
             label(112, y + 4, 18, WHITE, steps[i]);
         }
         label(42, 416, 14, LAVENDER,
-              "Catálogo público: fichas públicas. Baixe somente pacotes autorizados.");
+              "Catálogo local do PKGi. Use apenas conteúdo autorizado.");
         return;
     }
     label(42, 131, 21, WHITE, "Diagnóstico local");
@@ -2612,12 +2650,9 @@ static void content(Transfer state)
     pkgi_diag_lines(42, 256, 15);
     {
         char line[130];
-        unsigned library_total = 0;
-        for (unsigned i = 1; i < SOURCE_COUNT; ++i)
-            library_total += sources[i - 1].count;
         snprintf(line, sizeof line,
-                 "Bibliotecas locais: %u título(s) importado(s) | Catálogo público: %u fichas",
-                 library_total, (unsigned)COMMERCIAL_COUNT);
+                 "PKGi: %u jogos | %u com pacote indicado",
+                 pkgi_count, pkgi_installable);
         label(42, 306, 14, MUTED, line);
     }
     label(42, 336, 15, CYAN, "Última operação de jogo:");
@@ -2626,12 +2661,23 @@ static void content(Transfer state)
     label(42, 410, 13, MUTED, "Relatório: USRDIR/operations.log");
 }
 
+static void refresh_cleanup(void)
+{
+    cleanup_count = 0;
+    for (unsigned i = PKGI_FIRST; i < PKGI_FIRST + pkgi_count; ++i)
+        if (catalog[i].id && package_bytes(&catalog[i], true))
+            cleanup_indices[cleanup_count++] = i;
+    if (selection >= cleanup_count) selection = cleanup_count ? cleanup_count - 1 : 0;
+}
+
 static void change_page(unsigned page)
 {
     if (tab == DOWNLOADS && page != DOWNLOADS && active_game >= 0) {
         Transfer state = transfer_snapshot();
         if (state.state == COMPLETE || state.state == EXPORTED) { active_game = -1; queue_save(false); }
     }
+    set_visible_covers(NULL, 0);
+    set_cover_target(-1);
     previous_tab = tab;
     tab = page;
     selection = page == SOURCES ? source_selection : 0;
@@ -2644,8 +2690,10 @@ static void change_page(unsigned page)
     search_editing = false;
     search_focus = page == SEARCH;
     suggestion_selection = 0;
+    suggestion_focus = false;
     keyboard_selection = 0;
     *notice = 0;
+    if (page == CLEANUP) refresh_cleanup();
     if (page == INSTALLED) {
         refresh_installed();
         ++list_generation;
@@ -2783,7 +2831,9 @@ static void update_online_cover(Transfer state)
     /* Alvo unico: ficha aberta, item em foco ou um dos 3 cards da
        pagina. Debounce longo (parou de navegar ~1,5 s) para a
        navegacao nunca disputar com rede/disco. */
-    if (frame < cover_next_frame || xmb_reason || deferred_game >= 0) return;
+    if (frame < cover_next_frame || xmb_reason || deferred_game >= 0 ||
+        search_editing || exit_confirm || quit ||
+        (selected_game < 0 && tab != HOME && tab != FAVORITES && tab != SEARCH && tab != PKGI)) return;
     int target = selected_game >= (int)PKGI_FIRST ? selected_game
                  : cover_target;
     if (target >= (int)PKGI_FIRST && cover_retry_frame[target] && frame >= cover_retry_frame[target]) {
@@ -2793,7 +2843,7 @@ static void update_online_cover(Transfer state)
     if (target >= (int)PKGI_FIRST && game_installed(&catalog[target])) cover_attempted[target] = true;
     if ((target < (int)PKGI_FIRST || cover_attempted[target] ||
          pkgi_games[target - PKGI_FIRST].platform != PKGI_PS3) &&
-        frame - visible_covers_frame >= 12)
+        frame - visible_covers_frame >= 45)
         for (unsigned i = 0; i < COVER_SLOTS; ++i) {
             const int candidate = visible_covers[i];
             if (candidate < (int)PKGI_FIRST || cover_attempted[candidate] ||
@@ -2821,8 +2871,8 @@ static void update_online_cover(Transfer state)
         (online_ready == target && !strcmp(cover_ready_id, catalog[target].title_id)) ||
         online_requested >= 0 || importing ||
         active_game >= 0 || pending_count || busy(state)) return;
-    if (selected_game < 0 && frame - cover_target_frame < 12 &&
-        frame - visible_covers_frame < 12) return;
+    if (selected_game < 0 && frame - cover_target_frame < 45 &&
+        frame - visible_covers_frame < 45) return;
     const Game *game = &catalog[target];
     if (game_installed(game)) { cover_attempted[target] = true; return; }
     {
@@ -2978,6 +3028,7 @@ static void on_input(unsigned primary, unsigned buttons)
                 snprintf(notice, sizeof notice, "%s", result == 0 ?
                          "Arquivo parcial removido." : "BOL-016  Falha ao remover arquivo parcial.");
                 loaded_storage = storage_free(&free_bytes);
+                if (tab == CLEANUP) refresh_cleanup();
             }
         }
         if (buttons & (PAD_CTRL_CROSS | PAD_CTRL_CIRCLE)) {
@@ -3053,18 +3104,16 @@ static void on_input(unsigned primary, unsigned buttons)
         }
         return;
     }
-    if (buttons & PAD_CTRL_L1) {
-        unsigned next = (tab + PAGE_COUNT - 1) % PAGE_COUNT;
-        
-        change_page(next); return;
-    }
-    if (buttons & PAD_CTRL_R1) {
-        unsigned next = (tab + 1) % PAGE_COUNT;
-        
-        change_page(next); return;
+    if (buttons & (PAD_CTRL_L1 | PAD_CTRL_R1)) {
+        static const unsigned sections[] = {HOME, FAVORITES, DOWNLOADS, INSTALLED, STORAGE, DIAG, HELP};
+        const unsigned n = sizeof sections / sizeof sections[0];
+        unsigned pos = 0;
+        for (unsigned i = 0; i < n; ++i) if (sections[i] == tab) { pos = i; break; }
+        change_page(sections[(pos + ((buttons & PAD_CTRL_L1) ? n - 1 : 1)) % n]);
+        return;
     }
     if (buttons & PAD_CTRL_CIRCLE) {
-        if (selected_game >= 0) selected_game = -1;
+        if (selected_game >= 0) { selected_game = -1; set_visible_covers(NULL, 0); set_cover_target(-1); }
         else if (search_results) {
             search_results = false;
             *search = 0;
@@ -3275,77 +3324,22 @@ static void on_input(unsigned primary, unsigned buttons)
             }
         }
     } else if (tab <= FAVORITES || tab == PKGI) {
-        if ((tab == HOME || tab == PKGI || tab == SEARCH) && (primary & PAD_CTRL_SELECT)) {
-            available_only = !available_only; selection = 0; platform_focus = false;
-            ++list_generation; set_visible_covers(NULL, 0); set_cover_target(-1); return;
-        }
-        if ((tab == HOME || tab == PKGI || tab == SEARCH) && (buttons & PAD_CTRL_TRIANGLE)) {
-            char keep[sizeof search]; snprintf(keep, sizeof keep, "%s", search);
-            change_page(COMMERCIAL); snprintf(search, sizeof search, "%s", keep);
-            set_visible_covers(NULL,0); set_cover_target(-1); return;
-        }
-        if ((tab == HOME || tab == PKGI || tab == SEARCH) &&
-            (buttons & (PAD_CTRL_L2 | PAD_CTRL_R2))) {
-            platform_filter = (platform_filter - 1 + ((buttons & PAD_CTRL_L2) ? 2 : 1)) % 3 + 1;
-            selection = 0;
-            search_focus = false;
-            ++list_generation;
-            set_visible_covers(NULL, 0);
-            set_cover_target(-1);
+        static unsigned indices[GAME_COUNT];
+        const unsigned count = game_list(indices);
+        bool can_search = search_box_available();
+        const bool results = searching_now();
+        if (can_search && (buttons & PAD_CTRL_SQUARE)) { open_search_editor(); return; }
+        NavDirection direction = primary & PAD_CTRL_UP ? NAV_UP :
+            primary & PAD_CTRL_DOWN ? NAV_DOWN : primary & PAD_CTRL_LEFT ? NAV_LEFT :
+            primary & PAD_CTRL_RIGHT ? NAV_RIGHT : NAV_NONE;
+        catalog_move(&selection, &search_focus, count, can_search, results ? 1 : 3, direction);
+        if (search_focus) {
+            if (buttons & PAD_CTRL_CROSS) open_search_editor();
             return;
         }
-        if ((tab == HOME || tab == PKGI || tab == SEARCH) && !search_results) {
-            if (platform_focus) {
-                if (primary & PAD_CTRL_LEFT) platform_filter = (platform_filter + 1) % 3 + 1;
-                if (primary & PAD_CTRL_RIGHT) platform_filter = platform_filter % 3 + 1;
-                if (primary & (PAD_CTRL_LEFT | PAD_CTRL_RIGHT)) { selection = 0; ++list_generation; }
-                if ((primary & PAD_CTRL_DOWN) || (buttons & PAD_CTRL_CROSS)) platform_focus = false;
-                if (buttons & PAD_CTRL_SQUARE) { platform_focus = false; open_search_editor(); }
-                return;
-            }
-            if ((primary & PAD_CTRL_UP) && selection < 3) { platform_focus = true; return; }
-        }
-        static unsigned indices[GAME_COUNT];
-        if (searching_now() && search_results) {
-            /* Lista vertical: Cima/Baixo um a um, Esq/Dir pagina. */
-            unsigned count = game_list(indices);
-            if (selection >= count) selection = count ? count - 1 : 0;
-            if ((primary & PAD_CTRL_UP) && selection) --selection;
-            if ((primary & PAD_CTRL_DOWN) && selection + 1 < count) ++selection;
-            if ((primary & PAD_CTRL_LEFT) && selection >= 5) selection -= 5;
-            else if (primary & PAD_CTRL_LEFT) selection = 0;
-            if ((primary & PAD_CTRL_RIGHT) && count)
-                selection = selection + 5 < count ? selection + 5 : count - 1;
-            if (((buttons & PAD_CTRL_CROSS) || (primary & PAD_CTRL_R3)) && selection < count) {
-                selected_game = (int)indices[selection]; variant_for = -1;
-                if (buttons & PAD_CTRL_CROSS) on_input(0, PAD_CTRL_CROSS);
-            }
-        } else {
-            if (tab == LIBRARY) {
-                if (primary & PAD_CTRL_SELECT) { region_filter = (region_filter + 1) % 5; selection = 0; }
-                if ((buttons & PAD_CTRL_R2) && !search_results) { compatibility_filter = (compatibility_filter + 1) % 3; selection = 0; }
-            }
-            unsigned count = game_list(indices);
-            if (tab == HOME || tab == PKGI || tab == SEARCH || tab == LIBRARY) {
-                if (primary & PAD_CTRL_UP) selection = selection >= 3 ? selection - 3 : 0;
-                if ((primary & PAD_CTRL_DOWN) && count) selection = selection + 3 < count ? selection + 3 : count - 1;
-                search_focus = false;
-            }
-            if (search_box_available() &&
-                ((buttons & PAD_CTRL_SQUARE) ||
-                 (search_focus && (buttons & PAD_CTRL_CROSS)))) {
-                open_search_editor();
-                return;
-            }
-            if (!search_focus) {
-                if ((primary & PAD_CTRL_LEFT) && selection) --selection;
-                if ((primary & PAD_CTRL_RIGHT) && selection + 1 < count) ++selection;
-                if (((buttons & PAD_CTRL_CROSS) || (primary & PAD_CTRL_R3)) && selection < count) {
-                    selected_game = (int)indices[selection];
-                    variant_for = -1;
-                    if (buttons & PAD_CTRL_CROSS) on_input(0, PAD_CTRL_CROSS);
-                }
-            }
+        if (((buttons & PAD_CTRL_CROSS) || (primary & PAD_CTRL_R3)) && selection < count) {
+            selected_game = (int)indices[selection]; variant_for = -1;
+            if (buttons & PAD_CTRL_CROSS) on_input(0, PAD_CTRL_CROSS);
         }
     } else if (tab == DOWNLOADS && !importing) {
         if (online_requested >= 0) {
@@ -3378,26 +3372,20 @@ static void on_input(unsigned primary, unsigned buttons)
             }
             else if (state.state == FAILED || state.state == PAUSED) transfer_start(&catalog[active_game]);
         }
-    } else if (tab == DIAG && (buttons & PAD_CTRL_SQUARE)) change_page(COMMERCIAL);
+    }
     else if (tab == STORAGE && buttons & PAD_CTRL_CROSS) change_page(CLEANUP);
     else if (tab == INSTALLED || tab == CLEANUP) {
         if (tab == INSTALLED && (buttons & PAD_CTRL_SQUARE)) {
             refresh_installed();
             ++list_generation;
         }
-        static unsigned indices[GAME_COUNT];
-        unsigned count = installed_count;
-        if (tab == CLEANUP) {
-            count = 0;
-            for (unsigned i = 0; i < GAME_COUNT; ++i)
-                if (catalog[i].id) indices[count++] = i;
-        }
+        unsigned count = tab == CLEANUP ? cleanup_count : installed_count;
         if (selection >= count) selection = 0;
         if ((primary & PAD_CTRL_UP) && selection) --selection;
         if ((primary & PAD_CTRL_DOWN) && selection + 1 < count) ++selection;
         if (tab == CLEANUP && selection < count && (buttons & PAD_CTRL_CROSS) && !busy(state) &&
-            package_bytes(&catalog[indices[selection]], true))
-            cleanup = (int)indices[selection];
+            package_bytes(&catalog[cleanup_indices[selection]], true))
+            cleanup = (int)cleanup_indices[selection];
         if (tab == INSTALLED && selection < count &&
             (buttons & PAD_CTRL_CROSS)) {
             if (busy(state))
@@ -3452,7 +3440,7 @@ int main(void)
     FILE *welcome = NULL;
     const int video = tiny3d_Init(1024 * 1024);
     if (video < 0) return 1;
-    boot_log("PS3 BOLADAO 0.6.9-preview boot (log em buffer)");
+    boot_log("PS3 BOLADAO 0.7.0-preview boot (log em buffer)");
     boot_log("etapa 0 video: tiny3d_Init=%d", video);
     if (!boot_progress_to(0, 0, 1, "Ligando o vídeo")) goto shutdown;
     if (!boot_progress_to(0, 1, 1, "Vídeo pronto")) goto shutdown;
@@ -3487,6 +3475,7 @@ int main(void)
         unsigned char *next = AddFontFromBitmapArray(bitmap, texture, 32, 255,
                                                      24, 36, 8, BIT7_FIRST_PIXEL);
         SetCurrentFont(0);
+        SetFontAdvanceTable(font_advances, 32, 255);
         SetFontZ(0.0f);
         font_ready = true;
         boot_log("etapa 2 fonte: ok, textura usada=%ld bytes",
@@ -3495,6 +3484,14 @@ int main(void)
         boot_warn(BOL_BOOT_FONT, 2, "Fonte indisponível",
                   "A memória de vídeo da fonte não foi alocada. Os textos "
                   "podem não aparecer; a porcentagem e a barra funcionam.");
+    }
+    /* Arte estática, carregada uma única vez. O boot segue sem ela se faltar. */
+    FILE *art = fopen(APP_DATA "/boot-art.argb", "rb");
+    if (art) {
+        unsigned char *tile = tiny3d_AllocTexture(BOOT_ART_SIZE * BOOT_ART_SIZE * 4);
+        if (tile && fread(tile, 1, BOOT_ART_SIZE * BOOT_ART_SIZE * 4, art) ==
+                     BOOT_ART_SIZE * BOOT_ART_SIZE * 4) boot_art = tile;
+        fclose(art);
     }
     cover_memory = tiny3d_AllocTexture(COVER_SLOTS * COVER_BYTES);
     boot_log("etapa 2 capas: %s", cover_memory ? "ok" : "sem memoria RSX");
@@ -3535,14 +3532,14 @@ int main(void)
         if (!boot_progress_to(3, 1, 1, detail)) goto shutdown;
     }
 
-    if (!boot_progress_to(4, 0, SOURCE_COUNT - 1, "Lendo cópias locais"))
+    if (!boot_progress_to(4, 0, SOURCE_COUNT - 1, "Preparando o catálogo local"))
         goto shutdown;
     boot_log("etapa 4 bibliotecas: inicio");
-    load_library_sources();
+    if (false) load_library_sources(); /* fontes externas fora da interface PKGi */
     boot_log("etapa 4 bibliotecas: ok");
     if (boot_exit_requested()) goto shutdown;
     if (!boot_progress_to(4, SOURCE_COUNT - 1, SOURCE_COUNT - 1,
-                          "Bibliotecas prontas"))
+                          "Modo PKGi pronto"))
         goto shutdown;
 
     if (!boot_progress_to(5, 0, 1, "Lendo o catálogo local do PKGi"))

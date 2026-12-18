@@ -50,6 +50,8 @@ static inline size_t boladao_truncate_utf8(char *out, size_t capacity,
     while (*p && chars < max_chars) {
         size_t length = *p < 0x80 ? 1 : (*p & 0xE0) == 0xC0 ? 2 :
                         (*p & 0xF0) == 0xE0 ? 3 : (*p & 0xF8) == 0xF0 ? 4 : 1;
+        for (size_t i = 1; i < length; ++i)
+            if ((p[i] & 0xC0) != 0x80) { length = 1; break; }
         if (written + length + 1 > capacity) break;
         for (size_t i = 0; i < length && p[i]; ++i) out[written++] = (char)p[i];
         p += length;
@@ -62,9 +64,14 @@ static inline size_t boladao_truncate_utf8(char *out, size_t capacity,
 /* Largura real na TV: label() usa SetFontSize(size*2/3, size) e a
    libfont avanca sx por caractere. QA de layout usa esta conta para
    garantir que nenhum texto sai da caixa. */
+static inline unsigned boladao_font_advance(int size)
+{
+    const unsigned width = size > 0 ? (unsigned)(size * 2 / 3) : 0;
+    return width < 8 ? 8 : width;
+}
 static inline unsigned boladao_text_width(unsigned chars, int size)
 {
-    return chars * (unsigned)(size * 2 / 3);
+    return chars * boladao_font_advance(size);
 }
 static inline bool boladao_text_fits(unsigned chars, int size,
                                      unsigned box_px)
@@ -146,7 +153,7 @@ static inline unsigned boladao_wrap_name(const char *utf8, size_t max_chars,
             boladao_truncate_utf8(chunk, sizeof chunk, (const char *)p, take);
             size_t n = strlen(lines[line]);
             size_t cn = strlen(chunk);
-            if (n + cn + 1 > sizeof lines[line]) return 0;
+            if (!cn || p + cn > end || n + cn + 1 > sizeof lines[line]) return 0;
             memcpy(lines[line] + n, chunk, cn + 1);
             p += cn;
             word -= take;
@@ -166,7 +173,7 @@ static inline int boladao_name_font(const char *utf8, unsigned box_px,
                                     unsigned *line_count)
 {
     for (unsigned i = 0; i < count; ++i) {
-        const unsigned advance = (unsigned)(sizes[i] * 2 / 3);
+        const unsigned advance = boladao_font_advance(sizes[i]);
         if (!advance) continue;
         const unsigned chars = box_px / advance;
         if (!chars) continue;

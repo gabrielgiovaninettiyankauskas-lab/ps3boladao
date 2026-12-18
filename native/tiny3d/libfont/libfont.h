@@ -70,6 +70,7 @@ void SetDoubleTextureModule(int module_x, int module_y);
 /* function to select the current font to use (the first is 0. if you select an undefined font, it uses font 0) */
 
 void SetCurrentFont(int nfont);
+void SetFontAdvanceTable(const unsigned char *widths, int first, int last);
 
 // font are resizable: the minimun is 8 x 8 but you can use as you want. Remember the font quality depends of the original size
 

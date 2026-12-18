@@ -68,15 +68,11 @@ def assets(build, package):
     (build / 'cover-map.h').write_text(',\n'.join(
         '{'+literal(key)+','+literal(us)+','+literal(eu)+'}'
         for key,(us,eu) in sorted(maps.items()) if us or eu), encoding='utf8')
-    # Compact verified catalog snapshots, read-only on first launch.
-    initial = json.loads((ROOT / 'catalogo-inicial.json').read_text(encoding='utf8'))
-    for source, label, host in ((1,'Brewology','store.brewology.com'),(2,'PS3 World','ps3.world')):
-        items = [dict(id=i['id'],title_id=i['title_id'],name=i['name'],
-                      download_url=i['download_url'],download_size_bytes=i['download_size_bytes'],
-                      region='ALL',sha256=i['sha256']) for i in initial['items']
-                 if i['source_url'].split('/')[2] == host]
-        (package / 'USRDIR' / f'catalogo-padrao-{source}.json').write_text(
-            json.dumps(dict(schema=1,library=label,items=items),ensure_ascii=False),encoding='utf8')
+    # Existing external-source files on the console are untouched; this
+    # new package does not ship any external download list.
+    for source in (1,2):
+        stale = package / 'USRDIR' / f'catalogo-padrao-{source}.json'
+        if stale.exists(): stale.unlink()
     covers = package / 'USRDIR/covers'
     covers.mkdir(exist_ok=True)
     for stale in covers.glob('*.argb'):
@@ -92,16 +88,30 @@ def assets(build, package):
     font = ImageFont.truetype(str(font_path), size=26)
     rendered = {}
     glyphs = bytearray()
+    advances = []
     for code in range(32, 256):
         glyph = Image.new('L', (24, 36))
         glyph_draw = ImageDraw.Draw(glyph)
-        glyph_draw.text((12, 28), chr(code), font=font, anchor='ms', fill=255)
+        # Proportional pen advance, left aligned inside the original 24x36
+        # texture (the RSX quads/texture allocation stay unchanged).
+        char = chr(code)
+        bbox = font.getbbox(char, anchor='ls')
+        ink = bbox[2] - bbox[0]
+        if ink <= 22:
+            glyph_draw.text((1 - bbox[0], 28), char, font=font, anchor='ls', fill=255)
+        else:
+            wide = Image.new('L', (ink + 2, 36))
+            ImageDraw.Draw(wide).text((1-bbox[0], 28), char, font=font, anchor='ls', fill=255)
+            glyph.paste(wide.resize((24,36), Image.Resampling.LANCZOS))
+        advance = 9 if not char.strip() else min(24, max(5, ink + 3))
+        advances.append(advance)
         rendered[code] = glyph.tobytes()
         glyphs.extend(rendered[code])
     # Trava de regressao: acentos pt-BR precisam ser glifos reais,
     # distintos entre si e da caixinha .notdef.
     probe = Image.new('L', (24, 36))
-    ImageDraw.Draw(probe).text((12, 28), '\ufffd', font=font, anchor='ms', fill=255)
+    bbox = font.getbbox('\ufffd', anchor='ls')
+    ImageDraw.Draw(probe).text((1-bbox[0], 28), '\ufffd', font=font, anchor='ls', fill=255)
     notdef = probe.tobytes()
     for char in 'ÃÕÇÁÉÍÓÚÂÊÔÀÜãõçáéíóúâêôàü':
         bitmap = rendered[ord(char)]
@@ -112,6 +122,18 @@ def assets(build, package):
     with (build / 'font.h').open('w', encoding='ascii') as file:
         for start in range(0, len(glyphs), 32):
             file.write(','.join(str(v) for v in glyphs[start:start + 32]) + ',\n')
+    (build / 'font-advance.h').write_text(','.join(map(str, advances)) + ',\n', encoding='ascii')
+    assert len(advances) == 224 and max(advances) <= 24 and min(advances) >= 1
+    # The user's portrait, original aspect preserved; static texture only.
+    portrait = Image.open(ROOT / 'assets/boot-portrait.webp').convert('RGB')
+    portrait.thumbnail((320, 320), Image.Resampling.LANCZOS)
+    art = Image.new('RGB', (320,320), '#ad8050')
+    art.paste(portrait, ((320-portrait.width)//2, (320-portrait.height)//2))
+    pixels = bytearray()
+    for r,g,b in art.getdata():
+        pixels.extend((255,r,g,b))
+    assert len(pixels) == 320*320*4
+    (package / 'USRDIR/boot-art.argb').write_bytes(pixels)
     icon = Image.new('RGB', (320, 176))
     draw = ImageDraw.Draw(icon)
     for y in range(176):
@@ -179,7 +201,7 @@ def main():
     run(bin_dir / ('make_self_npdrm' + exe), elf, package / 'USRDIR/EBOOT.BIN', CONTENT_ID)
     sfo = ElementTree.parse(bin_dir / 'sfo.xml')
     for field in ('APP_VER', 'VERSION'):
-        sfo.find(f"value[@name='{field}']").text = '04.29'
+        sfo.find(f"value[@name='{field}']").text = '04.30'
     template = build / 'sfo.xml'
     sfo.write(template, encoding='utf-8', xml_declaration=True)
     run(bin_dir / ('sfo' + exe), '--title', 'PS3 BOLADÃO', '--appid', TITLE_ID,
