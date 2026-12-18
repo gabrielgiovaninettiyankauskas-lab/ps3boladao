@@ -1265,7 +1265,7 @@ static void favorites_io(bool write)
         bool ok = true;
         for (unsigned i = PKGI_FIRST; ok && i < PKGI_FIRST + pkgi_count; ++i)
             if (favorites[i])
-                ok = fprintf(stream, "%s\n", catalog[i].title_id) > 0;
+                ok = fprintf(stream, "%s\n", pkgi_games[i - PKGI_FIRST].id) > 0;
         const int closed = fclose(stream);
         if (!ok || closed || rename(temporary, file))
             snprintf(notice, sizeof notice, "BOL-010  Falha ao salvar favoritos.");
@@ -1273,8 +1273,21 @@ static void favorites_io(bool write)
         char row[32];
         while (fgets(row, sizeof row, stream)) {
             row[strcspn(row, "\r\n")] = 0;
-            for (unsigned i = PKGI_FIRST; i < PKGI_FIRST + pkgi_count; ++i)
-                if (!strcmp(catalog[i].title_id, row)) favorites[i] = true;
+            bool found = false;
+            for (unsigned i = 0; i < pkgi_count; ++i)
+                if (!strcmp(pkgi_games[i].id, row)) { favorites[PKGI_FIRST+i] = true; found = true; }
+            if (!found) {
+                /* Old favorites could contain another edition's TITLE_ID. */
+                for (unsigned v = 0; v < pkgi_variant_count(); ++v) {
+                    const PkgiGame *variant = pkgi_variant(v);
+                    if (strcmp(variant->id, row)) continue;
+                    for (unsigned i = 0; i < pkgi_count; ++i)
+                        if (pkgi_games[i].platform == variant->platform &&
+                            !strcmp(pkgi_games[i].key, variant->key))
+                            favorites[PKGI_FIRST+i] = true;
+                    break;
+                }
+            }
         }
         fclose(stream);
     }
@@ -1592,6 +1605,10 @@ static void card(const Game *game, unsigned index, int x, bool focus)
         label(x + 12, 314, 13, LAVENDER, meta);
     }
     action_button(x + 12, 336, 112, game);
+    if (favorites[index]) {
+        button_icon(x + 12, 366, BTN_TRIANGLE);
+        label(x + 40, 370, 12, CYAN, "Favorito");
+    }
     if (focus) {
         button_icon(x + 140, 338, BTN_X);
         label(x + 168, 342, 14, CYAN, "Ação");
@@ -1735,8 +1752,9 @@ static void toggle_favorite(unsigned index)
 {
     favorites[index] = !favorites[index];
     ++list_generation;
+    *notice = 0;
     favorites_io(true);
-    snprintf(notice, sizeof notice, "%s", favorites[index] ? "Adicionado aos favoritos." : "Removido dos favoritos.");
+    if (!*notice) snprintf(notice, sizeof notice, "%s", favorites[index] ? "Adicionado aos favoritos." : "Removido dos favoritos.");
 }
 
 static void details(void)
@@ -2098,8 +2116,13 @@ static void downloads(Transfer state)
             cached_bytes[slot] = package_bytes(game, true);
         }
         format_size(received, sizeof received, cached_bytes[slot]);
-        snprintf(line, sizeof line, "%s | %s", switch_game == (int)index ? "Aguardando" :
-                 cached_bytes[slot] ? "Pausado" : "Na fila", received);
+        const char *status = switch_game == (int)index ? "Aguardando" :
+                 cached_bytes[slot] ? "Pausado" : "Na fila";
+        if (cached_bytes[slot] && game->expected_size) {
+            unsigned percent = cached_bytes[slot] >= game->expected_size ? 100 :
+                (unsigned)(100 * cached_bytes[slot] / game->expected_size);
+            snprintf(line, sizeof line, "%s %u%% | %s", status, percent, received);
+        } else snprintf(line, sizeof line, "%s | %s", status, received);
         label(563, y+29, 13, MUTED, line);
     }
     label(42, 414, 14, LAVENDER, "Esq/Dir: painel | Cima/Baixo: fila | X: ação | Quadrado: remover");
@@ -3255,7 +3278,7 @@ static void on_input(unsigned primary, unsigned buttons)
             }
             if (primary & PAD_CTRL_DOWN) {
                 if (!action_focus && variant_selection + 1 < vcount) ++variant_selection;
-                else action_focus = true;
+                else if (game_installed(&catalog[selected_game])) action_focus = true;
             }
             const PkgiGame *chosen = chosen_variant();
             if (chosen) apply_variant(chosen);
@@ -3732,7 +3755,8 @@ int main(void)
             hx = hint(hx, 459, BTN_X, "Confirmar");
             hx = hint(hx, 459, BTN_CIRCLE, "Voltar");
             if (search_editing) hx = hint(hx, 459, BTN_TRIANGLE, "Apagar");
-            else if (tab == DOWNLOADS) hx = hint(hx, 459, BTN_TRIANGLE, "Pausar");
+            else if (tab == DOWNLOADS && !queue_focus && active_game >= 0 &&
+                     (state.state == CONNECTING || state.state == DOWNLOADING)) hx = hint(hx, 459, BTN_TRIANGLE, "Pausar");
             else if (selected_game >= 0 || tab <= FAVORITES || tab == PKGI)
                 hx = hint(hx, 459, BTN_TRIANGLE, "Favoritar");
             hint(hx, 459, BTN_START, "Sair");
