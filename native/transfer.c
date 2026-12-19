@@ -424,7 +424,7 @@ static void *download(void *argument)
         if (!value.total || value.total>PKG_SIZE_LIMIT) { value.code=17; goto done; }
         while (used<sizeof header && !cancelled()) {
             uint32_t got=0;
-            if ((rc=httpRecvResponse(transaction,header+used,sizeof header-used,&got))<0 ||
+            if ((rc=httpRecvResponse(transaction,(char *)header+used,sizeof header-used,&got))<0 ||
                 !got || got>sizeof header-used) goto done;
             used+=got;
         }
