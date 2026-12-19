@@ -2,7 +2,7 @@ name: Empacotar prévia 0.7.6 (experimental)
 on:
   push:
     branches: [fix/076-from-075-safe]
-    paths: ['.github/workflows/fix/076-from-075-safe.yml', 'native/**', 'scripts/**']
+    paths: ['.github/workflows/previa-076.yml', 'native/**', 'scripts/**']
   workflow_dispatch:
 permissions:
   contents: read
