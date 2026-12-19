@@ -1627,7 +1627,7 @@ static int installed_catalog(unsigned pos)
 static const char *action_text(const Game *game, GameFlow flow)
 {
     const unsigned index=(unsigned)(game-catalog);
-    if (flow==FLOW_PLAY) return needs_system(installed_title_for(game))?"JOGAR NO XMB":"JOGAR";
+    if (flow==FLOW_PLAY) return "INSTALADO";
     if (handed_off(game)) return "FILA DO PS3";
     if (switch_game==(int)index) return "AGUARDANDO";
     if (active_game==(int)index && online_requested<0 && !importing) {
@@ -3632,7 +3632,7 @@ static void on_input(unsigned primary, unsigned buttons)
             (game_installed(game) ||
              (chosen_variant() && title_installed(chosen_variant()->id)))) {
             const PkgiGame *chosen = chosen_variant();
-            request_play_title(chosen && title_installed(chosen->id) ? chosen->id : installed_title_for(game));
+            snprintf(notice,sizeof notice,"Jogo instalado. Abra pela coluna Jogo do XMB.");
             return;
         }
         if (buttons & PAD_CTRL_CROSS) {
