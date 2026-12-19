@@ -30,11 +30,21 @@ def assets(build, package):
     def name_key(name):
         return ''.join(c for c in unicodedata.normalize('NFKD', name.casefold()) if c.isalnum())
     for platform, filename in ((1, 'catalogo-ps1.json'), (2, 'catalogo-ps2.json'), (3, 'catalogo-comercial.json')):
-        data = json.loads((ROOT.parent / 'site' / filename).read_text(encoding='utf-8'))
-        if data.get('license') != 'CC0-1.0' or data.get('schema') != 1 or not 500 <= len(data['items']) <= 10000:
-            raise ValueError(f'Invalid public metadata: {filename}')
+        catalog_path = ROOT.parent / 'site' / filename
+        if catalog_path.is_file():
+            data = json.loads(catalog_path.read_text(encoding='utf-8'))
+            if data.get('license') != 'CC0-1.0' or data.get('schema') != 1 or not 500 <= len(data['items']) <= 10000:
+                raise ValueError(f'Invalid public metadata: {filename}')
+            public_items = data['items']
+        elif platform in (1, 2):
+            # The optional Wikidata catalogs are not shipped in this branch.
+            # The GameDB metadata below supplies the PS1/PS2 titles instead.
+            public_items = []
+            print(f'{filename} ausente; usando GameDB para PS{platform}')
+        else:
+            raise FileNotFoundError(f'Catálogo PS3 obrigatório ausente: {catalog_path}')
         seen = set()
-        for item in data['items']:
+        for item in public_items:
             key = name_key(item['name'])
             if not key or key in seen:
                 continue
