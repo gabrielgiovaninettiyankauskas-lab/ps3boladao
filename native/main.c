@@ -2254,9 +2254,23 @@ static void downloads(Transfer state)
         }
     }
     focus_box(535,115,271,290,queue_focus);
-    snprintf(line,sizeof line,"Fila  /  %u",pending_count);
+    snprintf(line,sizeof line,"Fila local %u  |  PS3 %u",pending_count,native_tasks);
     label(550,128,19,WHITE,line);
-    if (!pending_count) label(551,189,16,MUTED,"Fila vazia");
+    if (!pending_count && !native_tasks) label(551,189,16,MUTED,"Fila vazia");
+    /* Tarefas do XMB sao separadas da fila local. Nao inferir progresso
+       pelo tamanho do PKG: o PS3 reserva o tamanho total antecipadamente. */
+    if (native_tasks) {
+        unsigned shown=0;
+        for (unsigned i=PKGI_FIRST;i<PKGI_FIRST+pkgi_count && shown<3;i++) {
+            if (!catalog[i].title_id || !bg_pending(catalog[i].title_id)) continue;
+            int y=164+(int)shown*70;
+            fit_label(551,y,242,16,WHITE,catalog[i].name);
+            fit_label(551,y+21,242,14,GOLD,"AGENDADO NO PS3");
+            ++shown;
+        }
+        if (!pending_count) fit_label(42,414,760,14,LAVENDER,
+            "Tarefa PS3 registrada; progresso nao confirmado. Nao e download local.");
+    }
     else {
         snprintf(line,sizeof line,"%u de %u",queue_selection+1,pending_count);
         label(721,132,14,MUTED,line);
