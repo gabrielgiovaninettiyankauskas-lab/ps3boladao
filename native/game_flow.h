@@ -16,7 +16,7 @@ static inline GameFlow game_flow(bool installed, bool package, bool downloadable
 static inline const char *flow_label(GameFlow flow)
 {
     switch (flow) {
-        case FLOW_PLAY: return "JOGAR";
+        case FLOW_PLAY: return "INSTALADO";
         case FLOW_INSTALL: return "INSTALAR";
         case FLOW_DOWNLOAD: return "BAIXAR";
         default: return "CONSULTA";
