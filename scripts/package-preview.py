@@ -95,7 +95,9 @@ def main():
         bundle.write(ROOT / "docs/interface-073.md", "LEIA-ME_INTERFACE_0.7.3.md")
         bundle.write(ROOT / "docs/fluxo-075.md", "LEIA-ME_FLUXO_0.7.5.md")
         for filename in ("catalogo-ps1.json", "catalogo-ps2.json", "catalogo-gamedb.json"):
-            bundle.write(ROOT / "site" / filename, f"codigo-fonte/site/{filename}")
+            catalog = ROOT / "site" / filename
+            if catalog.is_file():
+                bundle.write(catalog, f"codigo-fonte/site/{filename}")
         if args.report:
             bundle.write(args.report, "RELATORIO_TESTES_0.5.7.txt")
         if args.rollback:
