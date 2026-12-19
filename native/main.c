@@ -135,8 +135,12 @@ static char related_id[10];
 static unsigned scan_source;
 static char submitted[QUEUE_LIMIT][10];
 static unsigned submitted_slot;
+/* Desativa apenas a interface e os bloqueios da fila nativa experimental. */
+#define ENABLE_EXPERIMENTAL_BG 0
 static bool handed_off(const Game *game)
 {
+    /* Agendamento experimental desativado; preservar tarefas antigas no disco. */
+    if (!ENABLE_EXPERIMENTAL_BG) return false;
     for (unsigned i=0;i<QUEUE_LIMIT;i++)
         if (*submitted[i] && !strcmp(submitted[i],game->title_id) && bg_pending(game->title_id)) return true;
     return false;
@@ -1638,7 +1642,7 @@ static const char *action_text(const Game *game, GameFlow flow)
 {
     const unsigned index=(unsigned)(game-catalog);
     if (flow==FLOW_PLAY) return "INSTALADO";
-    if (handed_off(game) || bg_pending(game->title_id)) return "FILA DO PS3";
+    if (ENABLE_EXPERIMENTAL_BG && (handed_off(game) || bg_pending(game->title_id))) return "FILA DO PS3";
     if (switch_game==(int)index) return "AGUARDANDO";
     if (active_game==(int)index && online_requested<0 && !importing) {
         const Transfer state=transfer_snapshot();
@@ -2161,7 +2165,7 @@ static void downloads(Transfer state)
     /* Uma tarefa nativa permanece visivel apos reiniciar o Boladao. */
     unsigned native_tasks=0;
     for (unsigned i=PKGI_FIRST;i<PKGI_FIRST+pkgi_count;i++)
-        if (catalog[i].title_id && bg_pending(catalog[i].title_id)) ++native_tasks;
+        if (ENABLE_EXPERIMENTAL_BG && catalog[i].title_id && bg_pending(catalog[i].title_id)) ++native_tasks;
     focus_box(42,115,481,290,!queue_focus && active_game>=0);
     if (active_game<0) {
         label(62,139,16,CYAN,"TRANSFERÊNCIA");
@@ -2779,6 +2783,7 @@ static void clean_dialog(void)
 
 static bool active_bg_ok(Transfer state)
 {
+    if (!ENABLE_EXPERIMENTAL_BG) return false;
     return active_game>=(int)PKGI_FIRST && switch_game<0 && !importing && !cancel_active &&
         online_requested<0 && !transfer_pause_requested() &&
         (state.state==CONNECTING || state.state==DOWNLOADING) &&
@@ -2786,6 +2791,7 @@ static bool active_bg_ok(Transfer state)
 }
 static bool can_offer_bg(void)
 {
+    if (!ENABLE_EXPERIMENTAL_BG) return false;
     return selected_game>=(int)PKGI_FIRST && !game_installed(&catalog[selected_game]) &&
         !variant_locked() && !handed_off(&catalog[selected_game]) && bg_eligible(&catalog[selected_game]) &&
         display_flow(&catalog[selected_game])==FLOW_DOWNLOAD;
@@ -2910,7 +2916,7 @@ static void content(Transfer state)
         }
         if (count && tab!=LIBRARY) {
             if (!search_focus && selection<count && active_game<0 &&
-                indices[selection]>=PKGI_FIRST && bg_eligible(&catalog[indices[selection]]) &&
+                ENABLE_EXPERIMENTAL_BG && indices[selection]>=PKGI_FIRST && bg_eligible(&catalog[indices[selection]]) &&
                 !handed_off(&catalog[indices[selection]]) && display_flow(&catalog[indices[selection]])==FLOW_DOWNLOAD)
                 hint(42,410,BTN_SELECT,"Baixar em segundo plano e sair");
             else if (tab!=FAVORITES) label(42,414,15,LAVENDER,search_focus?"X pesquisa   /   Baixo volta aos jogos":"Cima seleciona a busca   /   Esquerda e direita navegam");
@@ -3131,7 +3137,7 @@ static void process_download_switch(Transfer state)
     const unsigned index = (unsigned)switch_game;
     switch_game = -1;
     Game *game = &catalog[index];
-    if (game_installed(game) || !installation_slot_free(game) || known_license_error(game) || bg_pending(game->title_id)
+    if (game_installed(game) || !installation_slot_free(game) || known_license_error(game) || (ENABLE_EXPERIMENTAL_BG && bg_pending(game->title_id))
         || (!*game->url && !ready_bytes(game))) {
         snprintf(notice, sizeof notice, "Jogo instalado, indisponível ou identificador ocupado. Nada foi alterado.");
         return;
@@ -3152,7 +3158,7 @@ static void process_download_switch(Transfer state)
 
 static void request_download(unsigned index)
 {
-    if (bg_pending(catalog[index].title_id)) {
+    if (ENABLE_EXPERIMENTAL_BG && bg_pending(catalog[index].title_id)) {
         snprintf(notice,sizeof notice,"Tarefa do PS3 já registrada. Confira no menu Rede.");
         return;
     }
@@ -3677,7 +3683,7 @@ static void on_input(unsigned primary, unsigned buttons)
     if (selected_game >= 0) {
         prepare_variant_selection();
         if (buttons & PAD_CTRL_TRIANGLE) { toggle_favorite((unsigned)selected_game); return; }
-        if (primary & PAD_CTRL_SELECT) {
+        if (ENABLE_EXPERIMENTAL_BG && (primary & PAD_CTRL_SELECT)) {
             const Game *g=&catalog[selected_game];
             if (selected_game==active_game && active_bg_ok(state) && !bg_pending(g->title_id)) {
                 bg_local=true; bg_return=selected_game; bg_mode=BG_ASK;
@@ -3765,7 +3771,7 @@ static void on_input(unsigned primary, unsigned buttons)
             snprintf(notice, sizeof notice, "Identificador ocupado ou não verificável. Download bloqueado.");
             return;
         }
-        if ((buttons & PAD_CTRL_CROSS) && (handed_off(game) || bg_pending(game->title_id))) {
+        if (ENABLE_EXPERIMENTAL_BG && (buttons & PAD_CTRL_CROSS) && (handed_off(game) || bg_pending(game->title_id))) {
             snprintf(notice,sizeof notice,"Tarefa do PS3 encontrada. Confira Rede > Gerenciamento de downloads.");
             return;
         }
@@ -3844,7 +3850,7 @@ static void on_input(unsigned primary, unsigned buttons)
             toggle_favorite(indices[selection]);
             return;
         }
-        if ((primary & PAD_CTRL_SELECT) && selection<count) {
+        if (ENABLE_EXPERIMENTAL_BG && (primary & PAD_CTRL_SELECT) && selection<count) {
             selected_game=(int)indices[selection]; variant_for=-1;
             on_input(PAD_CTRL_SELECT,0);
             if (bg_mode==BG_ASK) bg_return=-1;
@@ -3855,7 +3861,7 @@ static void on_input(unsigned primary, unsigned buttons)
             if (buttons & PAD_CTRL_CROSS) on_input(0, PAD_CTRL_CROSS);
         }
     } else if (tab == DOWNLOADS && !importing) {
-        if ((primary & PAD_CTRL_SELECT) && !queue_focus && active_bg_ok(state)) {
+        if (ENABLE_EXPERIMENTAL_BG && (primary & PAD_CTRL_SELECT) && !queue_focus && active_bg_ok(state)) {
             if (bg_pending(catalog[active_game].title_id)) {
                 snprintf(notice,sizeof notice,"Confira a tarefa existente no menu Rede do PS3.");
                 return;
