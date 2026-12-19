@@ -3,6 +3,7 @@
 #include "pkg_layout.h"
 #include "game_flow.h"
 #include "installer_bridge.h"
+#include "resume_prefix.h"
 #include <cell/cell_fs.h>
 #include <cell/hash/libsha256.h>
 #include <http/https.h>
@@ -278,14 +279,15 @@ static void *download(void *argument)
     void *http_pool = NULL, *ssl_pool = NULL, *certs = NULL, *uri_pool = NULL;
     httpClientId client = 0;
     httpTransId transaction = 0;
-    FILE *output = NULL;
+    FILE *output = NULL, *prefix = NULL;
+    bool local_close_failed = false;
     int rc = 0;
     uint32_t cert_size = 0, uri_size = 0;
     int32_t status = 0;
     uint64_t available;
     char temporary[160], destination[160], metadata[160], buffer[32768];
     char etag[128] = "", response_tag[128];
-    uint64_t offset = 0, original_total = 0;
+    uint64_t offset = 0, original_total = 0, replay = 0, saved_partial = 0;
     if (!library) {
         path(temporary, sizeof temporary, game, true);
         path(destination, sizeof destination, game, false);
@@ -320,7 +322,8 @@ static void *download(void *argument)
             goto verify;
         }
         offset = resumable(game, temporary, metadata, etag, &original_total);
-        value.received = offset;
+        saved_partial = package_bytes(game, true);
+        value.received = saved_partial;
         value.total = original_total ? original_total : game->expected_size;
         if (!offset) {
             /* A pause before the first byte can leave an empty .part. It
@@ -328,12 +331,12 @@ static void *download(void *argument)
                truncate a nonempty or unverified partial. */
             CellFsStat info;
             if (cellFsStat(temporary, &info) == 0) {
-                if (!S_ISREG(info.st_mode) || info.st_size != 0) {
-                    value.received = (uint64_t)info.st_size;
-                    value.total = game->expected_size;
+                if (!S_ISREG(info.st_mode) || (uint64_t)info.st_size >= PKG_SIZE_LIMIT ||
+                    (game->expected_size && (uint64_t)info.st_size >= game->expected_size)) {
                     value.code = 24;
                     goto done;
                 }
+                replay = saved_partial;
             } else {
                 FILE *existing_partial = fopen(temporary, "rb");
                 if (existing_partial) {
@@ -407,7 +410,9 @@ static void *download(void *argument)
         value.code = status == 404 || status == 410 ? 21 : 2;
         goto done;
     }
-    if (offset && status == 200) { value.code = 24; goto done; }
+    /* Some servers ignore Range or do not expose a strong ETag.
+       A full response is safe to resume only by matching the entire local prefix. */
+    if (offset && status == 200) { replay = saved_partial; offset = 0; }
     if (httpResponseGetContentLength(transaction, &value.total) < 0) value.total = 0;
     if (library) {
         const uint32_t limit = cover_request ? 256 * 1024 : LIBRARY_BYTES;
@@ -449,41 +454,95 @@ static void *download(void *argument)
         }
         value.total = original_total;
         value.received = offset;
-    } else offset = 0;
-    if (value.total > PKG_SIZE_LIMIT ||
+    } else {
+        offset = 0;
+        value.received = saved_partial;
+    }
+    if ((replay && value.total && replay >= value.total) || value.total > PKG_SIZE_LIMIT ||
         (value.total && game->expected_size && value.total != game->expected_size)) {
         value.code = 17;
         goto done;
     }
     if (!storage_free(&available)) { value.code = 10; goto done; }
     // Estimate: keep room for the PKG and one equally large installed copy.
-    const uint64_t needed_space = pkg_space_needed(value.total ? value.total : game->expected_size, offset);
+    const uint64_t needed_space = pkg_space_needed(value.total ? value.total : game->expected_size,
+         (value.total || game->expected_size) ? saved_partial : 0);
     if (available < needed_space) {
         value.missing = needed_space - available;
         value.code = 4;
         goto done;
     }
     mkdir(APP_DOWNLOADS, 0700);
-    if (!offset) unlink(metadata);
-    if (!(output = fopen(temporary, offset ? "ab" : "wb"))) { value.code = 10; goto done; }
-    if (!offset && response_header(transaction, "ETag", response_tag) && strong_etag(response_tag)) {
-        FILE *sidecar = fopen(metadata, "wb");
-        if (sidecar) {
-            const bool ok = fprintf(sidecar, "%s\n%s\n", game->url, response_tag) > 0;
-            if (fclose(sidecar) || !ok) unlink(metadata);
-        }
-    }
-    value.state = DOWNLOADING;
-    value.code = 8;
-    publish(value);
-    const time_t start = time(NULL);
     unsigned char header[PKG_HEADER_BYTES];
     size_t header_size = offset ? sizeof header : 0;
     uint64_t declared_size = offset ? original_total : 0;
+    if (replay) {
+        prefix = fopen(temporary, "rb");
+        if (!prefix || package_bytes(game,true) != replay) { value.code = 24; goto done; }
+        header_size = fread(header, 1, sizeof header, prefix);
+        if (header_size != (replay < sizeof header ? replay : sizeof header) || fseek(prefix,0,SEEK_SET)) {
+            value.code = 24; goto done;
+        }
+        if (header_size == sizeof header) {
+            declared_size = pkg_payload_length(header,header_size);
+            if (!declared_size || replay >= declared_size ||
+                !pkg_matches_title(header,header_size,game->title_id) ||
+                (value.total && value.total != declared_size) ||
+                (game->expected_size && game->expected_size != declared_size)) {
+                value.code = 24; goto done;
+            }
+            value.total = declared_size;
+        }
+        value.rechecking_prefix = true;
+        value.state = VERIFYING;
+        value.code = 0;
+    } else {
+        if (!(output = fopen(temporary, offset ? "ab" : "wb"))) { value.code = 10; goto done; }
+        value.state = DOWNLOADING;
+        value.code = 8;
+    }
+    /* Refresh the validator only after the saved prefix is proven identical. */
+    const bool response_has_etag = !offset && response_header(transaction,"ETag",response_tag) && strong_etag(response_tag);
+    if (!offset && !replay) {
+        unlink(metadata);
+        if (response_has_etag) {
+            FILE *sidecar = fopen(metadata,"wb");
+            if (sidecar) {
+                bool ok = fprintf(sidecar,"%s\n%s\n",game->url,response_tag)>0;
+                if (fclose(sidecar) || !ok) unlink(metadata);
+            }
+        }
+    }
+    publish(value);
+    time_t start = time(NULL);
     while (!atomic_load(&stop)) {
         uint32_t count = 0;
         if ((rc = httpRecvResponse(transaction, buffer, sizeof buffer, &count)) < 0) goto done;
         if (!count || atomic_load(&stop)) break;
+        if (count > sizeof buffer) { value.code=5; goto done; }
+        if (prefix) {
+            if (!prefix_consume(prefix,&replay,buffer,&count)) { value.code=24; goto done; }
+            if (replay) continue;
+            fclose(prefix); prefix=NULL;
+            if (package_bytes(game,true)!=saved_partial || !(output=fopen(temporary,"ab"))) {
+                value.code=10; goto done;
+            }
+            unlink(metadata);
+            if (response_has_etag) {
+                FILE *sidecar=fopen(metadata,"wb");
+                if (sidecar) {
+                    bool ok=fprintf(sidecar,"%s\n%s\n",game->url,response_tag)>0;
+                    if (fclose(sidecar) || !ok) unlink(metadata);
+                }
+            }
+            offset = saved_partial;
+            start=time(NULL);
+            value.rechecking_prefix=false;
+            value.state=DOWNLOADING;
+            value.code=8;
+            publish(value);
+            if (!count) continue;
+        }
         if (count > sizeof buffer || value.received + count > PKG_SIZE_LIMIT ||
             (value.total && value.received + count > value.total)) {
             value.code = 5;
@@ -533,7 +592,7 @@ static void *download(void *argument)
         publish(value);
     }
     if (atomic_load(&stop)) goto done;
-    if (!declared_size || value.received != declared_size) {
+    if (prefix || !output || !declared_size || value.received != declared_size) {
         value.code = 5;
         goto done;
     }
@@ -560,7 +619,8 @@ verify:
     value.state = COMPLETE;
 
 done:
-    if (output) fclose(output);
+    if (prefix) fclose(prefix);
+    if (output && fclose(output)) { local_close_failed = true; value.code = 10; }
     if (have_transaction) httpDestroyTransaction(transaction);
     if (have_client) httpDestroyClient(client);
     if (https) httpsEnd();
@@ -572,8 +632,16 @@ done:
     if (http_module) sysModuleUnload(SYSMODULE_HTTP);
     if (net_module) sysModuleUnload(SYSMODULE_NET);
     free(uri_pool); free(certs); free(ssl_pool); free(http_pool);
-    if (value.state != COMPLETE)
-        value.state = atomic_load(&stop) ? PAUSED : FAILED;
+    if (value.state != COMPLETE) {
+        value.state = atomic_load(&stop) && !local_close_failed ? PAUSED : FAILED;
+        if (!library) {
+            uint64_t ready = package_bytes(game,false);
+            value.received = ready ? ready : package_bytes(game,true);
+        }
+        if (value.state == PAUSED) { value.code = 0; rc = 0; }
+    }
+    value.speed = 0;
+    value.rechecking_prefix = false;
     value.detail = rc;
     publish(value);
     return NULL;
@@ -646,7 +714,11 @@ done:
     if (source) fclose(source);
     if (value.state != EXPORTED) {
         if (created) unlink(staging);
-        value.state = FAILED;
+        value.state = atomic_load(&stop) ? PAUSED : FAILED;
+        if (value.state == PAUSED) {
+            value.code = 0;
+            value.received = value.total = package_bytes(game,false);
+        }
     }
     publish(value);
     return NULL;
@@ -699,6 +771,8 @@ static bool transfer_resource(const char *url, bool cover)
 
 bool transfer_library(const char *url) { return transfer_resource(url, false); }
 bool transfer_cover(const char *url) { return transfer_resource(url, true); }
+
+bool transfer_pause_requested(void) { return atomic_load(&stop); }
 
 void transfer_pause(void)
 {
