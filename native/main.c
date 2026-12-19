@@ -1638,7 +1638,7 @@ static const char *action_text(const Game *game, GameFlow flow)
 {
     const unsigned index=(unsigned)(game-catalog);
     if (flow==FLOW_PLAY) return "INSTALADO";
-    if (handed_off(game)) return "FILA DO PS3";
+    if (handed_off(game) || bg_pending(game->title_id)) return "FILA DO PS3";
     if (switch_game==(int)index) return "AGUARDANDO";
     if (active_game==(int)index && online_requested<0 && !importing) {
         const Transfer state=transfer_snapshot();
@@ -2158,9 +2158,17 @@ static void downloads(Transfer state)
     if (!pending_count) queue_focus = false;
     if (active_game < 0 && pending_count) queue_focus = true;
     const bool stopping=busy(state) && transfer_pause_requested();
+    /* Uma tarefa nativa permanece visivel apos reiniciar o Boladao. */
+    unsigned native_tasks=0;
+    for (unsigned i=PKGI_FIRST;i<PKGI_FIRST+pkgi_count;i++)
+        if (catalog[i].title_id && bg_pending(catalog[i].title_id)) ++native_tasks;
     focus_box(42,115,481,290,!queue_focus && active_game>=0);
     if (active_game<0) {
         label(62,139,16,CYAN,"TRANSFERÊNCIA");
+        if (native_tasks) {
+            snprintf(line,sizeof line,"%u tarefa(s) do PS3 registrada(s)",native_tasks);
+            label(62,170,15,CYAN,line);
+        }
         label(62,196,23,WHITE,"Nenhum download ativo");
         label(62,234,16,MUTED,pending_count?"Escolha um item da fila para continuar.":"Escolha um jogo na biblioteca PKGi.");
     } else {
