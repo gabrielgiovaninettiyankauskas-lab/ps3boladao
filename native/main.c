@@ -920,7 +920,7 @@ static void draw_boot_screen(unsigned stage, unsigned percent, const char *detai
     panel(0, 0, 848, 512, 0x121725ff, 0x10131cff);
     panel(42, 37, 764, 2, 0xd5ad72ff, 0xd5ad72ff);
     label(48, 57, 16, GOLD, "PS3   /   PKGi");
-    label(754, 57, 13, MUTED, "0.7.5");
+    label(754, 57, 13, MUTED, "0.7.6");
     if (boot_art) {
         panel(476, 94, 330, 330, 0xd5ad72ff, 0x544738ff);
         tiny3d_SetTexture(0, tiny3d_TextureOffset(boot_art), BOOT_ART_SIZE, BOOT_ART_SIZE,
@@ -1513,7 +1513,7 @@ static void nav(void)
     quad4(55,55,64,35,71,35,62,55,GOLD);
     quad4(66,55,75,35,82,35,73,55,CYAN);
     label(93,29,27,WHITE,"PS3 BOLADÃO");
-    label(268,38,13,MUTED,"0.7.5");
+    label(268,38,13,MUTED,"0.7.6");
     char storage[72],size[32];
     if (loaded_storage) {
         format_size(size,sizeof size,free_bytes);
@@ -4021,7 +4021,7 @@ int main(void)
     FILE *welcome = NULL;
     const int video = tiny3d_Init(1024 * 1024);
     if (video < 0) return 1;
-    boot_log("PS3 BOLADAO 0.7.5-preview boot (log em buffer)");
+    boot_log("PS3 BOLADAO 0.7.6-preview boot (log em buffer)");
     boot_log("etapa 0 video: tiny3d_Init=%d", video);
     if (!boot_progress_to(0, 0, 1, "Ligando o vídeo")) goto shutdown;
     if (!boot_progress_to(0, 1, 1, "Vídeo pronto")) goto shutdown;
