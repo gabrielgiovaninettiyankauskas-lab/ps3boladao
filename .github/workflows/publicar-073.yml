@@ -1,0 +1,95 @@
+name: Publicar prévia Boladão 0.7.3 testada
+on:
+  push:
+    branches: [publicacao-073]
+    paths: ['.github/workflows/publicar-073.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency: publicar-073
+jobs:
+  publicar:
+    if: github.ref == 'refs/heads/publicacao-073'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Aguardar compilação e publicar somente se aprovada
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          run=50424004848
+          expected=acf4032292d03047a8d395f963d770d1005b634a
+          actual=$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)
+          test "$actual" = "$expected"
+          for i in $(seq 1 100); do
+            status=$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json status,conclusion)
+            if [[ $(jq -r .status <<< "$status") == completed ]]; then
+              test "$(jq -r .conclusion <<< "$status")" = success
+              break
+            fi
+            sleep 6
+          done
+          test "$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json conclusion --jq .conclusion)" = success
+          artifact="$RUNNER_TEMP/boladao073"
+          mkdir -p "$artifact"
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name PS3_BOLADAO_0_7_3 --dir "$artifact"
+          cd "$artifact"
+          sha256sum -c PS3_BOLADAO_0_7_3_preview.sha256
+          unzip -tq PS3_BOLADAO_0_7_3_COMPLETO.zip
+          cd "$GITHUB_WORKSPACE"
+          git fetch origin main
+          git checkout main
+          test "$(git rev-parse HEAD)" = 01483c350061f263699a3df72f8e12a46ce128e8
+          git checkout "$expected" -- native/main.c native/ui_layout.h native/test_ui_layout.c native/build.py scripts/package-preview.py CHANGELOG.md docs/interface-073.md
+          export ARTIFACT="$artifact"
+          python3 - <<'PY'
+          import hashlib,json,os,shutil,struct,zipfile
+          from pathlib import Path
+          a=Path(os.environ["ARTIFACT"])
+          pkg="PS3_BOLADAO_0_7_3_preview.pkg"
+          archive="PS3_BOLADAO_0_7_3_COMPLETO.zip"
+          binary=(a/pkg).read_bytes()
+          sha=hashlib.sha256(binary).hexdigest()
+          assert binary[:4]==b"\x7fPKG" and struct.unpack_from(">Q",binary,24)[0]==len(binary)
+          assert binary[48:96].split(b"\0")[0]==b"UP0001-BOLD00001_00-PS3BOLADAO000001"
+          assert (a/"PS3_BOLADAO_0_7_3_preview.sha256").read_text().split()[0]==sha
+          with zipfile.ZipFile(a/archive) as z:
+              assert hashlib.sha256(z.read(pkg)).hexdigest()==sha
+              for name in ["native/main.c","native/ui_layout.h","native/test_ui_layout.c","native/build.py","scripts/package-preview.py","CHANGELOG.md","docs/interface-073.md"]:
+                  assert Path(name).read_bytes()==z.read("codigo-fonte/"+name)
+          dest=Path("site/assets/downloads")
+          dest.mkdir(parents=True,exist_ok=True)
+          for name in (pkg,archive,"PS3_BOLADAO_0_7_3_preview.sha256"): shutil.copyfile(a/name,dest/name)
+          Path("site/release.json").write_text(json.dumps(dict(version="0.7.3",public=True,tag="v0.7.3-preview",pkg=pkg,zip=archive,sha256=sha,direct=True),indent=2)+"\n")
+          p=Path("site/index.html")
+          page=p.read_text()
+          marker='<div class="release-actions">'
+          assert marker in page
+          start=page.index('<p><strong>0.6.0:',page.index('id="download"'))
+          end=page.index(marker,start)
+          history=page[start:end]
+          page=page[:start]+page[end:]
+          page=page.replace('<details id="seguranca">','<details><summary>Histórico até a versão 0.7.2</summary>'+history+'</details><details id="seguranca">',1)
+          page=page.replace('A abertura mostra 8 etapas com cor e blocos próprios e grava o diagnóstico em boot.log, só na pasta do aplicativo.', 'Busca com retorno ao jogo selecionado, capas sob demanda e painel com progresso, velocidade e tempo restante.')
+          i=page.index('<article><h3>Importe, baixe')
+          page=page[:i]+'<article><h3>Pesquise e baixe pelo PKGi</h3><ol><li>Quadrado abre a busca. R3 mostra a ficha e Triângulo marca favoritos.</li><li>X ou START confirma a ação. Em Downloads, Triângulo solicita pausa e Direita seleciona a fila.</li><li>Com o PKG conferido, pressione X para preparar. Siga a orientação na tela e confirme a instalação no Gerenciador de Pacotes do PS3.</li></ol></article>'+page[page.index('</article>',i)+10:]
+          p.write_text(page)
+          PY
+          python3 native/validar_catalogo.py native/catalogo-inicial.json
+          npm run build
+          npm test
+          gh release create v0.7.3-preview "$artifact/PS3_BOLADAO_0_7_3_preview.pkg" "$artifact/PS3_BOLADAO_0_7_3_preview.sha256" "$artifact/PS3_BOLADAO_0_7_3_COMPLETO.zip" --repo "$GITHUB_REPOSITORY" --target "$expected" --prerelease --title 'PS3 Boladão 0.7.3 — Biblioteca e downloads' --notes 'Foco destacado, busca com retorno ao resultado, cinco texturas de capa e fila com progresso e estimativa. Instalação pelo XMB. Teste físico pendente. Consulte LEIA-ME_INTERFACE_0.7.3.md no ZIP.'
+          git add native/main.c native/ui_layout.h native/test_ui_layout.c native/build.py scripts/package-preview.py CHANGELOG.md docs/interface-073.md site/release.json site/index.html
+          git add -f site/assets/downloads/PS3_BOLADAO_0_7_3_preview.pkg site/assets/downloads/PS3_BOLADAO_0_7_3_COMPLETO.zip site/assets/downloads/PS3_BOLADAO_0_7_3_preview.sha256
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Publica biblioteca e prévia 0.7.3 verificadas'
+          git push origin HEAD:main
+
