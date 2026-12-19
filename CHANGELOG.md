@@ -1,3 +1,9 @@
+## 0.7.3 (prévia)
+- Navegação com sete seções visíveis, foco realçado e rodapé sensível à seleção. A busca conserva o resultado escolhido ao voltar da ficha.
+- Títulos ajustados pela largura dos glifos. Capas sob demanda com o cache atual e cinco texturas, economizando 720 KiB em relação à 0.7.2.
+- Downloads com painel de progresso, taxa média, estimativa de tempo restante, fila paginada e distinção entre pausa solicitada, pausa concluída e preparação do pacote.
+- Mantidos o catálogo PKGi, a imagem de abertura, a transferência e as rotas de instalação e execução. Testes de console em docs/interface-073.md.
+
 ## 0.7.2 (prévia)
 - START confirma a ação do jogo, inclusive a partir dos Favoritos; rota de execução centralizada e identificação exata do PARAM.SFO.
 - Troca de transferências aguarda encerramento seguro, preserva arquivo parcial e não perde a próxima seleção. Preparação do PKG passa a ser explícita.

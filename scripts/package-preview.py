@@ -1,4 +1,4 @@
-"""Inspect and stage PS3 Boladão's 0.7.2 preview without publishing it."""
+"""Inspect and stage PS3 Boladão's 0.7.3 preview without publishing it."""
 import argparse
 import hashlib
 import os
@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "release-out"
 TITLE_ID = "BOLD00001"
 CONTENT_ID = "UP0001-BOLD00001_00-PS3BOLADAO000001"
-NAME = "PS3_BOLADAO_0_7_2_preview"
-ROLLBACK_HASH = "3a1b80bcdde38c541bbc5fa9f15d78d333b95d10e386f21be1ef363d3cf986a7"
+NAME = "PS3_BOLADAO_0_7_3_preview"
+ROLLBACK_HASH = "ada3a7ac125bcf86b124f6da2c8098401c34a710ac02d04ed172132a42f72913"
 
 
 def sfo_fields(data):
@@ -41,13 +41,15 @@ def inspect(pkg, sdk):
         subprocess.run([str(tool), "-x", str(pkg)], cwd=directory, check=True)
         contents = Path(directory) / CONTENT_ID
         fields = sfo_fields((contents / "PARAM.SFO").read_bytes())
-        assert fields["TITLE_ID"] == TITLE_ID and fields["APP_VER"] == fields["VERSION"] == "04.32"
+        assert fields["TITLE_ID"] == TITLE_ID and fields["APP_VER"] == fields["VERSION"] == "04.33"
         assert (contents / "ICON0.PNG").read_bytes() == (ROOT / "native/build/package/ICON0.PNG").read_bytes()
         executable = contents / "USRDIR/EBOOT.BIN"
         assert executable.stat().st_size > 4096 and executable.read_bytes().startswith(b"SCE\0")
         assert not list((contents / "USRDIR/covers").glob("*.argb"))
         for source in (1,2):
             assert not (contents / "USRDIR" / f"catalogo-padrao-{source}.json").exists()
+        assert hashlib.sha256((ROOT / "native/assets/boot-portrait.webp").read_bytes()).hexdigest() == (
+            "c8fd15a23e1df6c75a74da9309d6334fbb26607a0b86f922c21d01cdc52d52a1")
         artwork = contents / "USRDIR/boot-art.argb"
         assert artwork.stat().st_size == 320*320*4
         assert artwork.read_bytes() == (ROOT / "native/build/package/USRDIR/boot-art.argb").read_bytes()
@@ -65,7 +67,7 @@ def main():
     shutil.copyfile(original, pkg)
     checksum = pkg.with_suffix(".sha256")
     checksum.write_text(f"{digest}  {pkg.name}\n", encoding="ascii")
-    archive = OUT / "PS3_BOLADAO_0_7_2_COMPLETO.zip"
+    archive = OUT / "PS3_BOLADAO_0_7_3_COMPLETO.zip"
     tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0")
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
         for file in (pkg, checksum):
@@ -90,6 +92,7 @@ def main():
         bundle.write(ROOT / "docs/pkgi-070.md", "LEIA-ME_PKGI_0.7.0.md")
         bundle.write(ROOT / "docs/fila-071.md", "LEIA-ME_FILA_0.7.1.md")
         bundle.write(ROOT / "docs/fluxo-072.md", "LEIA-ME_FLUXO_0.7.2.md")
+        bundle.write(ROOT / "docs/interface-073.md", "LEIA-ME_INTERFACE_0.7.3.md")
         for filename in ("catalogo-ps1.json", "catalogo-ps2.json", "catalogo-gamedb.json"):
             bundle.write(ROOT / "site" / filename, f"codigo-fonte/site/{filename}")
         if args.report:
