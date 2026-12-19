@@ -190,7 +190,7 @@ def main():
         '-Werror', '-mcpu=cell', '-mstrict-align', '-ffunction-sections', '-fdata-sections',
         '-Wl,--gc-sections', '-I', build, '-I', tiny3d / 'include', '-I', tiny3d / 'libfont',
         '-I', sdk / 'portlibs/ppu/include',
-        ROOT / 'main.c', ROOT / 'transfer.c', ROOT / 'library.c', ROOT / 'pkgi.c', ROOT / 'artwork.c',
+        ROOT / 'main.c', ROOT / 'background.c', ROOT / 'transfer.c', ROOT / 'library.c', ROOT / 'pkgi.c', ROOT / 'artwork.c',
         *tiny3d_objects,
         '-L', sdk / 'portlibs/ppu/lib',
         '-Wl,--start-group', '-lrsx', '-lgcm_sys',
@@ -201,7 +201,7 @@ def main():
     run(bin_dir / ('make_self_npdrm' + exe), elf, package / 'USRDIR/EBOOT.BIN', CONTENT_ID)
     sfo = ElementTree.parse(bin_dir / 'sfo.xml')
     for field in ('APP_VER', 'VERSION'):
-        sfo.find(f"value[@name='{field}']").text = '04.33'
+        sfo.find(f"value[@name='{field}']").text = '04.34'
     template = build / 'sfo.xml'
     sfo.write(template, encoding='utf-8', xml_declaration=True)
     run(bin_dir / ('sfo' + exe), '--title', 'PS3 BOLADÃO', '--appid', TITLE_ID,

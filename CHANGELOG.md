@@ -1,3 +1,9 @@
+## 0.7.4 (prévia)
+- Favoritos com cópia de recuperação e remoção pela ficha ou lista. Triângulo também em Meus jogos para itens reconhecidos.
+- JOGAR NO XMB distingue títulos do sistema de execução local. Confirmar retorna pelo encerramento normal.
+- Limpeza distingue arquivos locais, instaladores do XMB e jogos. Confirmação individual e proteção das transferências.
+- Segundo plano experimental por SELECT na ficha de pacotes elegíveis. Cria tarefa para o gerenciador do PS3, sem reinicialização automática. Aguardando teste físico.
+
 ## 0.7.3 (prévia)
 - Navegação com sete seções visíveis, foco realçado e rodapé sensível à seleção. A busca conserva o resultado escolhido ao voltar da ficha.
 - Títulos ajustados pela largura dos glifos. Capas sob demanda com o cache atual e cinco texturas, economizando 720 KiB em relação à 0.7.2.
