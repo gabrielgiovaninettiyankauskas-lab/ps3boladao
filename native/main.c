@@ -1637,7 +1637,7 @@ static int installed_catalog(unsigned pos)
 static const char *action_text(const Game *game, GameFlow flow)
 {
     const unsigned index=(unsigned)(game-catalog);
-    if (flow==FLOW_PLAY) return needs_system(installed_title_for(game))?"JOGAR":"JOGAR";
+    if (flow==FLOW_PLAY) return "INSTALADO";
     if (handed_off(game)) return "FILA DO PS3";
     if (switch_game==(int)index) return "AGUARDANDO";
     if (active_game==(int)index && online_requested<0 && !importing) {
@@ -2901,7 +2901,7 @@ static void content(Transfer state)
     if (tab == DOWNLOADS) { downloads(state); return; }
     if (tab == INSTALLED) {
         char line[76];
-        snprintf(line, sizeof line, "%u títulos identificados | X: Jogar | Quadrado: atualizar", installed_count);
+        snprintf(line, sizeof line, "%u títulos identificados | Quadrado: atualizar", installed_count);
         label(42, 116, 17, CYAN, installed_readable ? line : "Acesso à lista de jogos indisponível.");
         const unsigned first = selection / 3 * 3;
         for (unsigned i = first; i < first + 3 && i < installed_count; ++i) {
@@ -2914,8 +2914,7 @@ static void content(Transfer state)
             snprintf(line, sizeof line, "%s  %s", installed[i].id, installed[i].version);
             label(172, y + 48, 13, LAVENDER, line);
             panel(680, y + 20, 112, 30, 0x2fbf71ff, 0x1e9e57ff);
-            tri(696, y + 28, 696, y + 42, 708, y + 35, WHITE);
-            fit_label(713,y+26,78,15,WHITE,"Jogar");
+            fit_label(688,y+26,100,15,WHITE,"INSTALADO");
         }
         if (!installed_count && installed_readable) label(42, 166, 18, MUTED, "Nenhum título identificado.");
         return;
@@ -3704,7 +3703,7 @@ static void on_input(unsigned primary, unsigned buttons)
             (game_installed(game) ||
              (chosen_variant() && title_installed(chosen_variant()->id)))) {
             const PkgiGame *chosen = chosen_variant();
-            request_play_title(chosen && title_installed(chosen->id) ? chosen->id : installed_title_for(game));
+            snprintf(notice,sizeof notice,"Jogo instalado. Abra pelo XMB do PS3.");
             return;
         }
         if (buttons & PAD_CTRL_CROSS) {
