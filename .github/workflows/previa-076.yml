@@ -105,4 +105,4 @@ jobs:
           sha256sum -c PS3_BOLADAO_0_7_6_preview.sha256
           unzip -tq PS3_BOLADAO_0_7_6_COMPLETO.zip
           unzip -p PS3_BOLADAO_0_7_6_COMPLETO.zip PS3_BOLADAO_0_7_6_preview.pkg | cmp - PS3_BOLADAO_0_7_6_preview.pkg
-          gh release create v0.7.6-preview PS3_BOLADAO_0_7_6_preview.pkg PS3_BOLADAO_0_7_6_preview.sha256 PS3_BOLADAO_0_7_6_COMPLETO.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'PS3 Boladão 0.7.6 — prévia' --notes 'SELECT para solicitar a fila do PS3. O modo local não migra bytes. JOGAR em jogos digitais requer webMAN MOD Full ativo e compatível. Limpeza por título para pacotes, desinstalação pelo XMB. Validação no console pendente.'
+          gh release create v0.7.6-local-preview PS3_BOLADAO_0_7_6_preview.pkg PS3_BOLADAO_0_7_6_preview.sha256 PS3_BOLADAO_0_7_6_COMPLETO.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'PS3 Boladão 0.7.6 — prévia' --notes 'Prévia 0.7.6 com agendamento experimental desativado. Downloads e instalação locais preservados. Tarefas nativas antigas não são apagadas. Validação no console pendente.'
