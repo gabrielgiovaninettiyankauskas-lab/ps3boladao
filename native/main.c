@@ -2771,7 +2771,7 @@ static void bg_dialog(void)
         label(92,301,15,MUTED,"Aguarde antes de sair ou desligar o PS3.");
     } else {
         if (bg_mode==BG_SENT) {
-            label(92,254,17,GREEN,"Tarefa salva. O download ainda não foi confirmado.");
+            label(92,254,17,GREEN,"Tarefa gravada. Aguarda reconhecimento pelo PS3.");
             label(92,282,16,WHITE,"Saia e reinicie o PS3. Confira Rede > Gerenciamento de downloads.");
             label(92,312,15,MUTED,"Confira o progresso no XMB antes de entrar no jogo.");
         } else {
@@ -2851,7 +2851,7 @@ static void content(Transfer state)
     if (tab == DOWNLOADS) { downloads(state); return; }
     if (tab == INSTALLED) {
         char line[76];
-        snprintf(line, sizeof line, "%u títulos identificados | X: Jogar | Quadrado: atualizar", installed_count);
+        snprintf(line, sizeof line, "%u títulos identificados | Quadrado: atualizar", installed_count);
         label(42, 116, 17, CYAN, installed_readable ? line : "Acesso à lista de jogos indisponível.");
         const unsigned first = selection / 3 * 3;
         for (unsigned i = first; i < first + 3 && i < installed_count; ++i) {
@@ -2864,8 +2864,7 @@ static void content(Transfer state)
             snprintf(line, sizeof line, "%s  %s", installed[i].id, installed[i].version);
             label(172, y + 48, 13, LAVENDER, line);
             panel(680, y + 20, 112, 30, 0x2fbf71ff, 0x1e9e57ff);
-            tri(696, y + 28, 696, y + 42, 708, y + 35, WHITE);
-            fit_label(713,y+26,78,15,WHITE,needs_system(installed[i].id)?"Via XMB":"Jogar");
+            fit_label(688,y+26,100,15,WHITE,"INSTALADO");
         }
         if (!installed_count && installed_readable) label(42, 166, 18, MUTED, "Nenhum título identificado.");
         return;
