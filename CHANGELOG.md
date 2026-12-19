@@ -1,3 +1,9 @@
+## 0.7.2 (prévia)
+- START confirma a ação do jogo, inclusive a partir dos Favoritos; rota de execução centralizada e identificação exata do PARAM.SFO.
+- Troca de transferências aguarda encerramento seguro, preserva arquivo parcial e não perde a próxima seleção. Preparação do PKG passa a ser explícita.
+- Retomada usa Range/ETag quando disponíveis ou compara o prefixo salvo antes de acrescentar dados; divergência preserva o arquivo.
+- Visual, biblioteca PKGi, capas e identidade do aplicativo preservados. Jogos comerciais permanecem na rota segura do XMB; teste físico pendente.
+
 ## 0.6.0 (prévia)
 - Catálogo informativo público multigeração, contagem de fichas, acesso à ficha de pacote correspondente.
 

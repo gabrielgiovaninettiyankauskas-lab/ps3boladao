@@ -21,6 +21,7 @@ typedef struct {
     uint64_t received, total, missing;
     unsigned speed;
     int code, detail;
+    bool rechecking_prefix;
 } Transfer;
 
 bool storage_free(uint64_t *bytes);
@@ -37,6 +38,7 @@ bool installation_slot_free(const Game *game);
 void export_path(char *out, unsigned size, const Game *game);
 Transfer transfer_snapshot(void);
 void transfer_pause(void);
+bool transfer_pause_requested(void);
 void transfer_shutdown(void);
 bool request_native_installer(const Game *game);
 #endif

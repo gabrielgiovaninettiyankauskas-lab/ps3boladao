@@ -10,6 +10,8 @@
 #include "search_mode.h"
 #include "ui_navigation.h"
 #include "download_queue.h"
+#include "transfer_control.h"
+#include "play_policy.h"
 #include "cover_url.h"
 #include <cell/sysutil_oskdialog.h>
 #include <sys/memory.h>
@@ -107,7 +109,7 @@ static unsigned game_library(const Game *game)
     if (i >= PKGI_FIRST) return SOURCE_COUNT;
     return 1 + (i - BUNDLED_COUNT) / LIBRARY_LIMIT;
 }
-typedef struct { char id[10], title[96], version[12]; } Installed;
+typedef struct { char id[10], title[96], version[12], category[4]; } Installed;
 static Installed installed[LIST_LIMIT];
 static Game installed_art[LIST_LIMIT];
 static unsigned installed_count, selection, tab, previous_tab;
@@ -127,6 +129,7 @@ static unsigned pending[QUEUE_LIMIT + 1], pending_count;
 static bool cancel_active;
 static int switch_game = -1;
 static int deferred_game = -1, auto_install_prompt = -1;
+static char deferred_play_id[10], launch_path[96];
 static bool edition_hint[PKGI_LIMIT];
 static void on_input(unsigned primary, unsigned buttons);
 static void set_visible_covers(const int *list, unsigned count);
@@ -138,6 +141,7 @@ static void queue_save(bool completed);
 static void request_download(unsigned index);
 static void open_download(unsigned index);
 static void open_xmb_instruction(int reason, int game);
+static bool busy(Transfer state);
 static void use_variant(unsigned index, const PkgiGame *variant);
 /* Avisos nao fatais da abertura, mostrados na tela de erro ao chegar em
    100% (e sempre gravados no boot.log com codigo e etapa). */
@@ -841,7 +845,7 @@ static void draw_boot_screen(unsigned stage, unsigned percent, const char *detai
     panel(0, 0, 848, 512, 0x121725ff, 0x10131cff);
     panel(42, 37, 764, 2, 0xd5ad72ff, 0xd5ad72ff);
     label(48, 57, 15, 0xd5ad72ff, "PS3  /  BOLADÃO");
-    label(754, 57, 13, MUTED, "0.7.1");
+    label(754, 57, 13, MUTED, "0.7.2");
     if (boot_art) {
         panel(476, 94, 330, 330, 0xd5ad72ff, 0x544738ff);
         tiny3d_SetTexture(0, tiny3d_TextureOffset(boot_art), BOOT_ART_SIZE, BOOT_ART_SIZE,
@@ -1070,6 +1074,7 @@ static bool read_sfo(Installed *item)
         if (!strcmp(name, "TITLE_ID")) matching_id = !strcmp(value, item->id);
         if (!strcmp(name, "TITLE")) snprintf(item->title, sizeof item->title, "%.90s", value);
         if (!strcmp(name, "APP_VER")) snprintf(item->version, sizeof item->version, "%.10s", value);
+        if (!strcmp(name, "CATEGORY")) snprintf(item->category, sizeof item->category, "%.2s", value);
     }
     return matching_id;
 }
@@ -1095,7 +1100,7 @@ static void refresh_installed(void)
         snprintf(boot_path, sizeof boot_path, "/dev_hdd0/game/%s/USRDIR/EBOOT.BIN", item.id);
         struct stat info;
         if (stat(boot_path, &info) != 0 || !S_ISREG(info.st_mode) ||
-            info.st_size <= 0 || !read_sfo(&item)) continue;
+            info.st_size <= 0 || !read_sfo(&item) || !playable_category(item.category)) continue;
         if (!*item.title) memcpy(item.title, item.id, sizeof item.id);
         installed[installed_count] = item;
         installed_art[installed_count].title_id = installed[installed_count].id;
@@ -1105,49 +1110,59 @@ static void refresh_installed(void)
     index_installed_variants();
 }
 
-/* Jogar: substitui o processo pelo EBOOT do jogo instalado
-   (mecanismo suportado do LV2, mesmo dos gerenciadores homebrew).
-   Se o lancamento falhar e o processo continuar, erro nomeado. */
+/* Resolve the exact installed SFO at action time. Never run a patch/data
+   folder, another edition, or an arbitrary path as a game. */
 static void launch_installed(const char *title_id)
 {
     char path[96];
     struct stat info;
-    if (!title_id || strlen(title_id) != 9 ||
-        strspn(title_id, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != 9 ||
-        !strcmp(title_id, "BOLD00001")) {
-        snprintf(notice, sizeof notice, "BOL-020  Identificador invalido para jogar.");
+    if (!play_id_valid(title_id)) {
+        snprintf(notice, sizeof notice, "BOL-020: identificador inválido para jogar.");
         return;
     }
+    Installed item = {0};
+    snprintf(item.id, sizeof item.id, "%s", title_id);
     snprintf(path, sizeof path, "/dev_hdd0/game/%s/USRDIR/EBOOT.BIN", title_id);
-    if (stat(path, &info) != 0 || !S_ISREG(info.st_mode)) {
+    if (!read_sfo(&item) || !playable_category(item.category) ||
+        stat(path, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size <= 0) {
         diagnostic_record("EBOOT_AUSENTE", title_id, (Transfer){.code=21});
-        snprintf(notice, sizeof notice,
-                 "BOL-021  Jogo nao encontrado no disco. Instale pelo XMB e tente de novo.");
+        snprintf(notice, sizeof notice, "BOL-021: título executável não encontrado. Confira a coluna Jogo do PS3.");
         return;
     }
     diagnostic_record("JOGAR_SOLICITADO", title_id, (Transfer){0});
-    /* Native VSH owns the commercial PSN launch context. A generic process
-       exitspawn is not a verified launcher for retail NPDRM EBOOTs. */
     snprintf(xmb_title_id, sizeof xmb_title_id, "%s", title_id);
-    snprintf(xmb_title, sizeof xmb_title, "%s", title_id);
-    for (unsigned i = 0; i < installed_count; ++i)
-        if (!strcmp(installed[i].id, title_id)) {
-            snprintf(xmb_title, sizeof xmb_title, "%s", installed[i].title);
-            break;
-        }
-    if (!strncmp(title_id, "NP", 2)) {
+    snprintf(xmb_title, sizeof xmb_title, "%s", *item.title ? item.title : title_id);
+    if (play_requires_xmb(title_id,item.category)) {
         xmb_reason = 2; xmb_game = -1; xmb_wait_system = false;
         queue_save(false);
         return;
     }
-    boot_log("jogando: %s", path);
+    /* The generic homebrew launch path runs only after normal worker, input
+       and RSX shutdown, never while the renderer has pending commands. */
+    snprintf(launch_path, sizeof launch_path, "%s", path);
+    boot_log("jogando apos encerramento seguro: %s", path);
     boot_log_sync();
     queue_save(false);
-    sysProcessExitSpawn2(path, NULL, NULL, NULL, 0, 1001,
-                         SYS_PROCESS_SPAWN_STACK_SIZE_1M);
-    diagnostic_record("JOGAR_RETORNOU", title_id, (Transfer){.code=22});
-    xmb_reason = 2; xmb_game = -1; xmb_wait_system = false;
-    snprintf(notice, sizeof notice, "BOL-022: abertura direta indisponível. Use o menu do PS3.");
+    quit = true;
+}
+
+static void request_play_title(const char *title_id)
+{
+    if (!play_id_valid(title_id)) {
+        snprintf(notice, sizeof notice, "Título instalado não localizado.");
+        return;
+    }
+    Transfer state = transfer_snapshot();
+    /* Keep pending jobs in the queue. A game launch takes priority over
+       a requested transfer, but does not remove either partial. */
+    switch_game = -1;
+    auto_install_prompt = -1;
+    if (busy(state) || online_requested >= 0 || importing) {
+        snprintf(deferred_play_id, sizeof deferred_play_id, "%s", title_id);
+        if (online_requested >= 0) cover_cancelled = online_requested;
+        if (!importing) transfer_pause();
+        snprintf(notice, sizeof notice, "Pausando a operação. Depois será aberta a rota do jogo.");
+    } else launch_installed(title_id);
 }
 
 static bool title_installed(const char *title_id)
@@ -1440,7 +1455,7 @@ static void nav(void)
         label(624, 42, 15, cpu_temp >= 75 || rsx_temp >= 75 ? WARNING : MUTED, temps);
     } else
         label(624, 42, 13, MUTED, "CPU/RSX: sem leitura");
-    label(758, 68, 13, MUTED, "0.7.1");
+    label(758, 68, 13, MUTED, "0.7.2");
 }
 
 static bool busy(Transfer state);
@@ -1462,16 +1477,16 @@ static void queue_load(void)
     /* One-time backup of the previous queue, including hidden legacy sources.
        Do not alter saved games or any files outside the app. */
     struct stat backup_info;
-    if (stat(APP_DATA "/queue.before071.txt", &backup_info)) {
+    if (stat(APP_DATA "/queue.before072.txt", &backup_info)) {
         FILE *old = fopen(APP_DATA "/queue.txt", "rb");
         if (old) {
-            FILE *backup = fopen(APP_DATA "/queue.before071.tmp", "wb");
+            FILE *backup = fopen(APP_DATA "/queue.before072.tmp", "wb");
             if (backup) {
                 char buf[512]; size_t n; bool ok = true;
                 while ((n = fread(buf, 1, sizeof buf, old)) != 0)
                     if (fwrite(buf, 1, n, backup) != n) { ok = false; break; }
                 ok = ok && !ferror(old);
-                if (!fclose(backup) && ok) rename(APP_DATA "/queue.before071.tmp", APP_DATA "/queue.before071.txt");
+                if (!fclose(backup) && ok) rename(APP_DATA "/queue.before072.tmp", APP_DATA "/queue.before072.txt");
             }
             fclose(old);
         }
@@ -1826,7 +1841,9 @@ static void details(void)
         const char *installed_id = installed_title_for(game);
         button_icon(496, y+6, BTN_X);
         label(524, y+10, 14, MUTED, classic || (installed_id && !strncmp(installed_id,"NP",2)) ? "Abrir pelo XMB" : "Abrir jogo");
-        label(282, y + 42, 13, MUTED, reported_playable(game) ? "Instalado | Funcionamento relatado no PS3" : known_license_error(game) ? "Instalado | Erro de licença relatado" : "Instalado | Licença/teste não verificados");
+        button_icon(496, y+42, BTN_START);
+        label(554, y+46, 13, CYAN, "Jogar");
+        label(282, y + 46, 13, MUTED, reported_playable(game) ? "Instalado | Testado" : "Instalado | Teste pendente");
     } else if (protected_game(game)) {
         label(282, y + 6, 15, WARNING, "Título protegido. Instalação bloqueada.");
     } else if (has_package) {
@@ -1840,7 +1857,7 @@ static void details(void)
     } else if (current || busy(state) || queue_find(pending, pending_count, (unsigned)selected_game) >= 0) {
         const bool queued = queue_find(pending, pending_count, (unsigned)selected_game) >= 0;
         label(282, y + 6, 16, CYAN,
-              current && state.state == PAUSED ? "X  Continuar download" :
+              current && state.state == PAUSED ? "X  Continuar operação" :
               current && state.state == FAILED ? "X  Tentar novamente" :
               current ? "X  Acompanhar download" :
               queued ? "X  Retomar este download" : "X  Baixar (pausa o anterior)");
@@ -1855,8 +1872,7 @@ static void details(void)
 
 static bool busy(Transfer state)
 {
-    return state.state == CONNECTING || state.state == DOWNLOADING ||
-           state.state == VERIFYING || state.state == EXPORTING;
+    return transfer_working(state.state);
 }
 
 
@@ -2016,13 +2032,13 @@ static const char *problem(int code)
     case 12: return "A validação do certificado falhou.";
     case 17: return "O servidor não retornou um PKG válido.";
     case 18: return "Feche o aplicativo e tente novamente.";
-    case 19: return "O servidor mudou o arquivo. A próxima tentativa começa do início.";
+    case 19: return "A resposta de retomada mudou. Tente novamente; o trecho salvo foi preservado.";
     case 20: return "O identificador já está em uso ou não pôde ser verificado.";
     case 21: return "O link expirou ou foi removido. Atualize a biblioteca.";
     case 22: return "Já existe um arquivo com esse nome no XMB. Nenhum arquivo foi substituído.";
     case 23: return "O SHA-256 do pacote não confere com a fonte.";
     case 25: return "PKG local não conferiu. Arquivo preservado; tente preparar novamente.";
-    case 24: return "O servidor não retomou este arquivo. Use a limpeza para reiniciar, se desejar.";
+    case 24: return "O trecho salvo não conferiu com o servidor. Nenhum dado foi apagado.";
     default: return "Confira a biblioteca e tente novamente.";
     }
 }
@@ -2062,6 +2078,7 @@ static void downloads(Transfer state)
             }
             label_center(285, 287, 16, CYAN, line);
             if (switch_game >= 0) label_center(285, 317, 15, WARNING, "Pausando para trocar de jogo...");
+            else if (busy(state) && transfer_pause_requested()) label_center(285,317,15,WARNING,"Pausando com segurança...");
             else if (state.state == PAUSED) label_center(285, 317, 16, WARNING, "Pausado | X: continuar");
             else if (state.state == CONNECTING) label_center(285, 317, 15, CYAN, "Conectando ao servidor...");
             else if (state.state == EXPORTING) label_center(285, 317, 15, CYAN, "Preparando pacote para o XMB");
@@ -2075,8 +2092,9 @@ static void downloads(Transfer state)
                 label(58, 363, 14, MUTED, cancel_active ? "Removendo da fila; arquivo mantido." :
                       state.state == PAUSED ? "X: retomar | Quadrado: remover da fila" : "Triângulo: pausar | Quadrado: remover");
         } else if (state.state == VERIFYING) {
-            label_center(285, 235, 20, CYAN, "Verificando pacote...");
-            label_center(285, 275, 14, MUTED, "Aguarde a conferência antes de trocar.");
+            label_center(285, 235, 20, CYAN, state.rechecking_prefix ? "Conferindo trecho salvo..." : "Verificando pacote...");
+            label_center(285, 275, 14, MUTED, transfer_pause_requested() ? "Pausando com segurança..." :
+                         state.rechecking_prefix ? "O servidor exige nova leitura do trecho." : "Triângulo: pausar | Escolha outro jogo na fila.");
         } else if (state.state == FAILED) {
             snprintf(line, sizeof line, "BOL-%03d | Detalhe %08X", state.code, (unsigned)state.detail);
             label(58, 205, 18, WARNING, line);
@@ -2102,6 +2120,7 @@ static void downloads(Transfer state)
     const unsigned first = queue_selection / 4 * 4;
     static unsigned cached_id[4], cached_tick[4];
     static uint64_t cached_bytes[4];
+    static bool cached_ready[4];
     for (unsigned i = first; i < first + 4 && i < pending_count; ++i) {
         unsigned slot = i-first, index = pending[i];
         const Game *game = &catalog[index];
@@ -2113,11 +2132,13 @@ static void downloads(Transfer state)
         label_name_full(563, y+5, 225, 1, sizes, 3, WHITE, game->name);
         if (!cached_tick[slot] || cached_id[slot] != index || frame + 1 - cached_tick[slot] >= 60) {
             cached_tick[slot] = frame + 1; cached_id[slot] = index;
-            cached_bytes[slot] = package_bytes(game, true);
+            const uint64_t ready = ready_bytes(game);
+            cached_ready[slot] = ready != 0;
+            cached_bytes[slot] = ready ? ready : package_bytes(game, true);
         }
         format_size(received, sizeof received, cached_bytes[slot]);
         const char *status = switch_game == (int)index ? "Aguardando" :
-                 cached_bytes[slot] ? "Pausado" : "Na fila";
+                 cached_ready[slot] ? "PKG salvo" : cached_bytes[slot] ? "Pausado" : "Na fila";
         if (cached_bytes[slot] && game->expected_size) {
             unsigned percent = cached_bytes[slot] >= game->expected_size ? 100 :
                 (unsigned)(100 * cached_bytes[slot] / game->expected_size);
@@ -2787,8 +2808,7 @@ static void process_download_switch(Transfer state)
         snprintf(notice, sizeof notice, "Jogo instalado, indisponível ou identificador ocupado. Nada foi alterado.");
         return;
     }
-    const bool keep_previous = active_game >= 0 && !active_done(state)
-        && !ready_bytes(&catalog[active_game]);
+    const bool keep_previous = switch_keep_previous(active_game, state.state);
     if (!queue_commit_switch(pending, &pending_count, QUEUE_LIMIT + 1, &active_game, index, keep_previous))
         return;
     cancel_active = false;
@@ -2810,14 +2830,19 @@ static void request_download(unsigned index)
         return;
     }
     if (active_game == (int)index) {
-        /* X on active item opens its exact progress, never queues it again. */
-        switch_game = -1;
+        /* Viewing A during the A->B pause must not silently cancel B. */
         queue_focus = false;
-        if (busy(state) || online_requested >= 0) return;
+        if (switch_game >= 0 || busy(state) || online_requested >= 0) return;
         if (state.state == EXPORTED) { open_xmb_instruction(1, active_game); return; }
         if (state.state == COMPLETE || ready_bytes(&catalog[index])) {
             if (transfer_export(&catalog[index])) auto_install_prompt = active_game;
         } else transfer_start(&catalog[index]);
+        return;
+    }
+    Game *target = &catalog[index];
+    if (game_installed(target) || known_license_error(target) ||
+        !installation_slot_free(target) || (!*target->url && !ready_bytes(target))) {
+        snprintf(notice, sizeof notice, "Este item não está disponível para baixar/instalar. Operação atual mantida.");
         return;
     }
     if (!queue_prioritize(pending, &pending_count, active_game >= 0 ? QUEUE_LIMIT : QUEUE_LIMIT + 1, index)) {
@@ -2828,13 +2853,10 @@ static void request_download(unsigned index)
     queue_focus = true; queue_selection = 0;
     auto_install_prompt = -1;
     queue_save(active_game >= 0 && active_done(state));
-    if (online_requested >= 0) {
-        cover_cancelled = online_requested;
+    if (online_requested >= 0) cover_cancelled = online_requested;
+    if (switch_action(active_game, (int)index, state.state, online_requested >= 0) == SWITCH_STOP)
         transfer_pause();
-    } else if (active_game >= 0 && (state.state == CONNECTING || state.state == DOWNLOADING)) {
-        transfer_pause();
-    }
-    if (busy(state)) snprintf(notice, sizeof notice, "Pausando o anterior ou aguardando a conferência do PKG...");
+    if (busy(state)) snprintf(notice, sizeof notice, "Pausando a operação anterior para iniciar o jogo selecionado...");
     process_download_switch(state);
 }
 
@@ -2952,7 +2974,7 @@ static void update_online_cover(Transfer state)
     /* Alvo unico: ficha aberta, item em foco ou um dos 3 cards da
        pagina. Debounce longo (parou de navegar ~1,5 s) para a
        navegacao nunca disputar com rede/disco. */
-    if (frame < cover_next_frame || xmb_reason || deferred_game >= 0 ||
+    if (frame < cover_next_frame || xmb_reason || deferred_game >= 0 || *deferred_play_id || switch_game >= 0 ||
         search_editing || exit_confirm || quit ||
         (selected_game < 0 && tab != HOME && tab != FAVORITES && tab != SEARCH && tab != PKGI)) return;
     int target = selected_game >= (int)PKGI_FIRST ? selected_game
@@ -3115,9 +3137,23 @@ static void open_xmb_instruction(int reason, int game)
 static void on_input(unsigned primary, unsigned buttons)
 {
     if (osk_source) return;
-    if (deferred_game >= 0) {
-        if (buttons & PAD_CTRL_CIRCLE) { deferred_game = -1; *notice = 0; }
+    if (deferred_game >= 0 || *deferred_play_id) {
+        if (buttons & PAD_CTRL_CIRCLE) { deferred_game = -1; *deferred_play_id = 0; *notice = 0; }
         return;
+    }
+    const bool start_action = (primary & PAD_CTRL_START) != 0;
+    if (start_action) {
+        if (search_editing) {
+            static unsigned indices[GAME_COUNT];
+            const unsigned count = game_list(indices);
+            confirm_search_editor(indices, count);
+            return;
+        }
+        if (xmb_reason || selected_game >= 0 || tab <= FAVORITES || tab == PKGI ||
+            tab == INSTALLED || tab == DOWNLOADS)
+            buttons |= PAD_CTRL_CROSS;
+        else if (exit_confirm || cleanup >= 0) buttons |= PAD_CTRL_CROSS;
+        else { exit_confirm = true; return; }
     }
     const Transfer state = transfer_snapshot();
     if (xmb_reason) {
@@ -3163,7 +3199,6 @@ static void on_input(unsigned primary, unsigned buttons)
         }
         return;
     }
-    if (primary & PAD_CTRL_START) { exit_confirm = true; return; }
     if (search_editing) {
         if (buttons & PAD_CTRL_CIRCLE) {
             if (suggestion_focus) suggestion_focus = false;
@@ -3284,7 +3319,7 @@ static void on_input(unsigned primary, unsigned buttons)
             if (chosen) apply_variant(chosen);
         }
         Game *game = &catalog[selected_game];
-        if ((buttons & PAD_CTRL_CROSS) && online_requested >= 0) {
+        if ((buttons & PAD_CTRL_CROSS) && online_requested >= 0 && !game_installed(game)) {
             deferred_game = selected_game;
             cover_cancelled = online_requested; transfer_pause();
             snprintf(notice, sizeof notice, "Preparando ação; aguardando a capa parar. Círculo cancela.");
@@ -3298,16 +3333,7 @@ static void on_input(unsigned primary, unsigned buttons)
             (game_installed(game) ||
              (chosen_variant() && title_installed(chosen_variant()->id)))) {
             const PkgiGame *chosen = chosen_variant();
-            if (online_requested >= 0) { cover_attempted[online_requested] = true; cover_cancelled = online_requested; cover_next_frame = frame + 120; transfer_pause(); snprintf(notice, sizeof notice, "Capa pausada. Pressione X novamente para jogar."); }
-            else if (busy(state)) {
-                deferred_game = selected_game;
-                switch_game = -1;
-                if (state.state == CONNECTING || state.state == DOWNLOADING) transfer_pause();
-                snprintf(notice, sizeof notice, "Pausando o download antes de abrir o jogo...");
-            }
-            else if (selected_game >= (int)PKGI_FIRST && pkgi_games[selected_game - PKGI_FIRST].platform != PKGI_PS3) { open_xmb_instruction(2, selected_game); }
-            else launch_installed(chosen && title_installed(chosen->id)
-                                  ? chosen->id : installed_title_for(game));
+            request_play_title(chosen && title_installed(chosen->id) ? chosen->id : installed_title_for(game));
             return;
         }
         if (buttons & PAD_CTRL_CROSS) {
@@ -3327,6 +3353,11 @@ static void on_input(unsigned primary, unsigned buttons)
             return;
         }
         if ((buttons & PAD_CTRL_CROSS) && active_game == selected_game && busy(state)) {
+            open_download((unsigned)selected_game);
+            return;
+        }
+        if ((buttons & PAD_CTRL_CROSS) && (active_game == selected_game ||
+             queue_find(pending, pending_count, (unsigned)selected_game) >= 0)) {
             open_download((unsigned)selected_game);
             return;
         }
@@ -3455,7 +3486,7 @@ static void on_input(unsigned primary, unsigned buttons)
                 snprintf(notice, sizeof notice, "Removido da fila. Arquivo parcial preservado.");
             }
         } else if (buttons & PAD_CTRL_TRIANGLE) {
-            if (active_game >= 0 && (state.state == CONNECTING || state.state == DOWNLOADING)) transfer_pause();
+            if (active_game >= 0 && busy(state) && switch_game < 0) transfer_pause();
         } else if (buttons & PAD_CTRL_CROSS) {
             if (switch_game >= 0 || cancel_active) return;
             if (active_game >= 0 && !busy(state)) request_download((unsigned)active_game);
@@ -3477,9 +3508,7 @@ static void on_input(unsigned primary, unsigned buttons)
             cleanup = (int)cleanup_indices[selection];
         if (tab == INSTALLED && selection < count &&
             (buttons & PAD_CTRL_CROSS)) {
-            if (busy(state))
-                snprintf(notice, sizeof notice, "Conclua o download atual antes de jogar.");
-            else launch_installed(installed[selection].id);
+            request_play_title(installed[selection].id);
         }
     }
 }
@@ -3529,7 +3558,7 @@ int main(void)
     FILE *welcome = NULL;
     const int video = tiny3d_Init(1024 * 1024);
     if (video < 0) return 1;
-    boot_log("PS3 BOLADAO 0.7.1-preview boot (log em buffer)");
+    boot_log("PS3 BOLADAO 0.7.2-preview boot (log em buffer)");
     boot_log("etapa 0 video: tiny3d_Init=%d", video);
     if (!boot_progress_to(0, 0, 1, "Ligando o vídeo")) goto shutdown;
     if (!boot_progress_to(0, 1, 1, "Vídeo pronto")) goto shutdown;
@@ -3715,6 +3744,13 @@ int main(void)
             on_input(0, PAD_CTRL_CROSS);
             state = transfer_snapshot();
         }
+        if (*deferred_play_id && online_requested < 0 && !busy(state) && !importing) {
+            char id[10]; snprintf(id, sizeof id, "%s", deferred_play_id);
+            *deferred_play_id = 0;
+            *notice = 0;
+            launch_installed(id);
+            state = transfer_snapshot();
+        }
         if (auto_install_prompt >= 0 && (auto_install_prompt != active_game || tab != DOWNLOADS || switch_game >= 0)) auto_install_prompt = -1;
         if (auto_install_prompt >= 0 && state.state == EXPORTED &&
             auto_install_prompt == active_game && tab == DOWNLOADS) {
@@ -3729,19 +3765,14 @@ int main(void)
             process_download_switch(state);
             state = transfer_snapshot();
         }
-        static bool saved_completed;
-        static int prepared_game = -1;
+        static int saved_completed_game = -1;
         if (active_game >= 0 && state.state == COMPLETE) {
-            if (!saved_completed) queue_save(true);
-            saved_completed = true;
-            if (tab == DOWNLOADS && prepared_game != active_game && !xmb_reason && switch_game < 0 && deferred_game < 0 && !queue_focus &&
-                !known_license_error(&catalog[active_game]) &&
-                installation_slot_free(&catalog[active_game])) {
-                prepared_game = active_game;
-                if (transfer_export(&catalog[active_game])) auto_install_prompt = active_game;
-                state = transfer_snapshot();
-            }
-        } else { saved_completed = false; prepared_game = -1; }
+            if (saved_completed_game != active_game) queue_save(true);
+            saved_completed_game = active_game;
+            /* Do not silently use the worker to export a completed PKG.
+               Explicit X/START now prepares the selected package. */
+        } else saved_completed_game = -1;
+        if (quit) break;
         frame_begin(boot_tints[7]);
         panel(0, 0, 848, 512, 0x0a1023ff, 0x0d1526ff);
         nav();
@@ -3756,10 +3787,12 @@ int main(void)
             hx = hint(hx, 459, BTN_CIRCLE, "Voltar");
             if (search_editing) hx = hint(hx, 459, BTN_TRIANGLE, "Apagar");
             else if (tab == DOWNLOADS && !queue_focus && active_game >= 0 &&
-                     (state.state == CONNECTING || state.state == DOWNLOADING)) hx = hint(hx, 459, BTN_TRIANGLE, "Pausar");
+                     busy(state)) hx = hint(hx, 459, BTN_TRIANGLE, "Pausar");
             else if (selected_game >= 0 || tab <= FAVORITES || tab == PKGI)
                 hx = hint(hx, 459, BTN_TRIANGLE, "Favoritar");
-            hint(hx, 459, BTN_START, "Sair");
+            hint(hx, 459, BTN_START, search_editing ? "Buscar" :
+                 xmb_reason || selected_game >= 0 || tab <= FAVORITES || tab == PKGI ||
+                 tab == INSTALLED || tab == DOWNLOADS ? "Ação" : "Sair");
         }
         if (xmb_reason) {
             panel(72, 112, 704, 290, CYAN, 0x2b3d5cff);
@@ -3782,7 +3815,8 @@ int main(void)
                 label_name_full(96, 202, 650, 1, play_sizes, 4, WHITE, xmb_title);
                 label(96, 235, 15, CYAN, xmb_title_id);
                 label(96, 269, 15, MUTED, "Abra esse título na coluna Jogo após sair pelo botão PS.");
-                if (xmb_wait_system) label(96, 320, 14, CYAN, "Agora aperte PS > Sair do jogo.");
+                label(96, 320, 14, xmb_wait_system ? CYAN : MUTED,
+                      xmb_wait_system ? "Agora aperte PS > Sair do jogo." : "X ou START: preparar a saída segura.");
             }
             int hx = hint(96, 358, BTN_X, "Preparar saída");
             hint(hx, 358, BTN_CIRCLE, "Ficar aqui");
@@ -3820,6 +3854,15 @@ shutdown:
     boot_log("saida: RSX %s; devolvendo controle ao sistema",
              tiny3d_ShutdownOK() ? "sincronizado" : "sem confirmacao no prazo");
     boot_log_sync();
+    if (*launch_path && tiny3d_ShutdownOK()) {
+        boot_log("inicio nativo: %s", launch_path);
+        boot_log_sync();
+        if (boot_log_file) { fclose(boot_log_file); boot_log_file = NULL; }
+        sysProcessExitSpawn2(launch_path, NULL, NULL, NULL, 0, 1001,
+                             SYS_PROCESS_SPAWN_STACK_SIZE_1M);
+        /* A returning syscall means launch failed: normal return to XMB. */
+        diagnostic_record("JOGAR_RETORNOU", xmb_title_id, (Transfer){.code=22});
+    }
     if (boot_log_file) fclose(boot_log_file);
     return 0;
 }
