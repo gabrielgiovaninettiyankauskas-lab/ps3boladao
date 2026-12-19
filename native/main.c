@@ -3724,7 +3724,6 @@ static void on_input(unsigned primary, unsigned buttons)
         if ((buttons & PAD_CTRL_CROSS) &&
             (game_installed(game) ||
              (chosen_variant() && title_installed(chosen_variant()->id)))) {
-            const PkgiGame *chosen = chosen_variant();
             snprintf(notice,sizeof notice,"Jogo instalado. Abra pelo XMB do PS3.");
             return;
         }
