@@ -138,7 +138,7 @@ static unsigned submitted_slot;
 static bool handed_off(const Game *game)
 {
     for (unsigned i=0;i<QUEUE_LIMIT;i++)
-        if (*submitted[i] && !strcmp(submitted[i],game->title_id)) return true;
+        if (*submitted[i] && !strcmp(submitted[i],game->title_id) && bg_pending(game->title_id)) return true;
     return false;
 }
 static bool can_offer_bg(void);
@@ -2259,7 +2259,7 @@ static void downloads(Transfer state)
     if (!pending_count && !native_tasks) label(551,189,16,MUTED,"Fila vazia");
     /* Tarefas do XMB sao separadas da fila local. Nao inferir progresso
        pelo tamanho do PKG: o PS3 reserva o tamanho total antecipadamente. */
-    if (native_tasks) {
+    if (native_tasks && !pending_count) {
         unsigned shown=0;
         for (unsigned i=PKGI_FIRST;i<PKGI_FIRST+pkgi_count && shown<3;i++) {
             if (!catalog[i].title_id || !bg_pending(catalog[i].title_id)) continue;
