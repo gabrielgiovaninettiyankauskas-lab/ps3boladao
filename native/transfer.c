@@ -290,7 +290,7 @@ static void *download(void *argument)
     char etag[128] = "", response_tag[128];
     uint64_t offset = 0, original_total = 0, replay = 0, saved_partial = 0;
     if (background_request) {
-        if (!bg_eligible(game) || !installation_slot_free(game) || package_bytes(game,true) ||
+        if (!bg_eligible(game) || !installation_slot_free(game) || bg_pending(game->title_id) ||
             package_bytes(game,false) || exported_bytes(game)) { value.code=20; goto done; }
     } else if (!library) {
         path(temporary, sizeof temporary, game, true);
@@ -815,9 +815,9 @@ void transfer_shutdown(void)
 /* Only called after the user explicitly requests the exact prepared package.
    Probe the optional local service without altering its configuration.
    The script waits for XMB: never call installPKG while the app is running. */
-bool request_native_installer(const Game *game)
+static bool local_request(const Game *game,const char *title)
 {
-    char pkg[160], script[512], filename[160], url[256], body[8193];
+    char pkg[160], script[512], filename[160], url[256], body[32769];
     bool ok = false, net_module = false, net = false, http_module = false;
     bool http = false, have_client = false, have_transaction = false;
     void *pool = NULL, *uri_pool = NULL;
@@ -826,9 +826,13 @@ bool request_native_installer(const Game *game)
     httpUri uri;
     uint32_t uri_size = 0, count = 0;
     int32_t status = 0;
-    if (!game || !installation_slot_free(game) || !exported_package(game)) return false;
-    export_path(pkg, sizeof pkg, game);
-    if (!installer_script(script, sizeof script, game->title_id, pkg)) return false;
+    if (title) {
+        if (!play_script(script,sizeof script,title)) return false;
+    } else {
+        if (!game || !installation_slot_free(game) || !exported_package(game)) return false;
+        export_path(pkg, sizeof pkg, game);
+        if (!installer_script(script, sizeof script, game->title_id, pkg)) return false;
+    }
     transfer_shutdown(); /* previous worker is finished; no concurrent libhttp use */
     if (sysModuleLoad(SYSMODULE_NET) < 0) goto done;
     net_module = true;
@@ -855,14 +859,24 @@ bool request_native_installer(const Game *game)
         if (httpSendRequest(transaction, NULL, 0, NULL) < 0) goto done;
         if (phase == 1) { ok = true; break; } /* request sent, NOT installation confirmed */
         if (httpResponseGetStatusCode(transaction, &status) < 0 || status != 200) goto done;
-        if (httpRecvResponse(transaction, body, sizeof body - 1, &count) < 0 || count > sizeof body - 1) goto done;
-        body[count] = 0;
-        if (!strstr(body, "webMAN")) goto done;
+        size_t used=0;
+        do {
+            uint32_t left=(uint32_t)(sizeof body-1-used);
+            if (!left || httpRecvResponse(transaction,body+used,left,&count)<0 || count>left) goto done;
+            used+=count;
+            body[used]=0;
+            if (title ? full_player(body) : strstr(body,"webMAN")!=NULL) break;
+        } while (count);
+        if (title ? !full_player(body) : !strstr(body,"webMAN")) goto done;
         httpDestroyTransaction(transaction);
         have_transaction = false;
         free(uri_pool); uri_pool = NULL;
-        if (!installation_slot_free(game) || !exported_package(game)) goto done;
-        snprintf(filename, sizeof filename, APP_DATA "/install-%s.bat", game->title_id);
+        if (title) {
+            snprintf(filename,sizeof filename,APP_DATA "/launch-%s.bat",title);
+        } else {
+            if (!installation_slot_free(game) || !exported_package(game)) goto done;
+            snprintf(filename, sizeof filename, APP_DATA "/install-%s.bat", game->title_id);
+        }
         FILE *file = fopen(filename, "wb");
         if (!file) goto done;
         bool written = fputs(script, file) >= 0;
@@ -879,3 +893,6 @@ done:
     free(uri_pool); free(pool);
     return ok;
 }
+
+bool request_native_installer(const Game *game) { return local_request(game,NULL); }
+bool request_player(const char *title) { return title && local_request(NULL,title); }

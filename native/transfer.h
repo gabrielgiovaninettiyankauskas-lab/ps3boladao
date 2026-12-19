@@ -45,5 +45,6 @@ Transfer transfer_snapshot(void);
 void transfer_pause(void);
 bool transfer_pause_requested(void);
 void transfer_shutdown(void);
+bool request_player(const char *title);
 bool request_native_installer(const Game *game);
 #endif

@@ -21,4 +21,21 @@ static inline bool installer_script(char *out, size_t capacity, const char *id, 
         "abort if not exist %s\n/install_ps3%s\n", id, pkg, pkg);
     return written > 0 && (size_t)written < capacity;
 }
+/* Only an installed PS3 digital game ID. Never feed a URL, arbitrary
+   path, user-provided title or a raw executable to the local bridge. */
+static inline bool play_script(char *out,size_t capacity,const char *id)
+{
+    if (!id || strlen(id)!=9 || strncmp(id,"NP",2) ||
+        strspn(id+2,"ABCDEFGHIJKLMNOPQRSTUVWXYZ")!=2 ||
+        strspn(id+4,"0123456789")!=5) return false;
+    int n=snprintf(out,capacity,
+        "wait xmb\nabort if not xmb\nwait 2\nabort if not xmb\n"
+        "abort if not exist /dev_hdd0/game/%s/USRDIR/EBOOT.BIN\n/play.ps3?%s\n",id,id);
+    return n>0 && (size_t)n<capacity;
+}
+static inline bool full_player(const char *body)
+{
+    return body && strstr(body,"webMAN ") && strstr(body,"[Full]") &&
+           !strstr(body,"[Lite]") && !strstr(body,"[nonCobra]");
+}
 #endif
