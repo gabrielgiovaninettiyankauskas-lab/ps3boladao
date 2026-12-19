@@ -3,9 +3,13 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#ifndef APP_DATA
 #define APP_DATA "/dev_hdd0/game/BOLD00001/USRDIR"
+#endif
 #define APP_DOWNLOADS APP_DATA "/downloads"
+#ifndef PACKAGES
 #define PACKAGES "/dev_hdd0/packages"
+#endif
 
 typedef struct {
     const char *id, *title_id, *name, *author, *category, *description, *version;
@@ -26,7 +30,8 @@ typedef struct {
 
 bool storage_free(uint64_t *bytes);
 uint64_t package_bytes(const Game *game, bool partial);
-int remove_partial(const Game *game);
+bool maintenance_stat(const char *path,uint64_t *bytes,uint64_t *modified);
+bool transfer_background(const Game *game);
 bool transfer_start(const Game *game);
 bool transfer_library(const char *url);
 bool transfer_cover(const char *url);

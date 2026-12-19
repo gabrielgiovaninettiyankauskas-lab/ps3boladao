@@ -1,5 +1,6 @@
 #include "transfer.h"
 #include "library.h"
+#include "background.h"
 #include "pkg_layout.h"
 #include "game_flow.h"
 #include "installer_bridge.h"
@@ -27,7 +28,8 @@ static bool joinable;
 static atomic_bool stop;
 static Transfer progress;
 static char library_url[LIBRARY_URL];
-static bool cover_request;
+static bool cover_request,background_request;
+static bool cancelled(void) { return atomic_load(&stop); }
 
 /* Exported by PS3DK libhttp. Older PSL1GHT-compatible headers omit it. */
 extern s32 httpResponseGetHeader(httpTransId tid, httpHeader *header, const char *name,
@@ -145,14 +147,13 @@ bool exported_package(const Game *game)
     return exported_bytes(game) != 0;
 }
 
-int remove_partial(const Game *game)
+bool maintenance_stat(const char *path,uint64_t *bytes,uint64_t *modified)
 {
-    char file[160];
-    path(file, sizeof file, game, true);
-    const int result = unlink(file);
-    snprintf(file, sizeof file, "%s/%s.resume", APP_DOWNLOADS, game->id);
-    unlink(file);
-    return result;
+    CellFsStat info;
+    if (cellFsStat(path,&info) || !S_ISREG(info.st_mode)) return false;
+    *bytes=info.st_size;
+    *modified=info.st_mtime;
+    return true;
 }
 
 static bool strong_etag(const char *tag)
@@ -288,7 +289,10 @@ static void *download(void *argument)
     char temporary[160], destination[160], metadata[160], buffer[32768];
     char etag[128] = "", response_tag[128];
     uint64_t offset = 0, original_total = 0, replay = 0, saved_partial = 0;
-    if (!library) {
+    if (background_request) {
+        if (!bg_eligible(game) || !installation_slot_free(game) || package_bytes(game,true) ||
+            package_bytes(game,false) || exported_bytes(game)) { value.code=20; goto done; }
+    } else if (!library) {
         path(temporary, sizeof temporary, game, true);
         path(destination, sizeof destination, game, false);
         if (!installation_slot_free(game)) { value.code = 20; goto done; }
@@ -414,6 +418,23 @@ static void *download(void *argument)
        A full response is safe to resume only by matching the entire local prefix. */
     if (offset && status == 200) { replay = saved_partial; offset = 0; }
     if (httpResponseGetContentLength(transaction, &value.total) < 0) value.total = 0;
+    if (background_request) {
+        unsigned char header[PKG_HEADER_BYTES];
+        size_t used=0;
+        if (!value.total || value.total>PKG_SIZE_LIMIT) { value.code=17; goto done; }
+        while (used<sizeof header && !cancelled()) {
+            uint32_t got=0;
+            if ((rc=httpRecvResponse(transaction,header+used,sizeof header-used,&got))<0 ||
+                !got || got>sizeof header-used) goto done;
+            used+=got;
+        }
+        if (cancelled()) goto done;
+        httpDestroyTransaction(transaction);
+        have_transaction=false;
+        value.code=bg_publish(game,header,used,value.total,cancelled);
+        if (!value.code) value.state=COMPLETE;
+        goto done;
+    }
     if (library) {
         const uint32_t limit = cover_request ? 256 * 1024 : LIBRARY_BYTES;
         if (value.total > limit) { value.code = 5; goto done; }
@@ -724,7 +745,7 @@ done:
     return NULL;
 }
 
-static bool start_worker(const Game *game, bool exporting)
+static bool start_worker(const Game *game, bool exporting, bool background)
 {
     const Transfer previous = transfer_snapshot();
     if (previous.state == CONNECTING || previous.state == DOWNLOADING ||
@@ -733,6 +754,7 @@ static bool start_worker(const Game *game, bool exporting)
         pthread_join(thread, NULL);
         joinable = false;
     }
+    background_request=background;
     if (game) cover_request = false;
     atomic_store(&stop, false);
     publish((Transfer){.state = exporting ? EXPORTING : CONNECTING,
@@ -755,8 +777,13 @@ static bool start_worker(const Game *game, bool exporting)
     return true;
 }
 
-bool transfer_start(const Game *game) { return start_worker(game, false); }
-bool transfer_export(const Game *game) { return game && start_worker(game, true); }
+bool transfer_start(const Game *game) { return start_worker(game, false, false); }
+bool transfer_export(const Game *game) { return game && start_worker(game, true, false); }
+
+bool transfer_background(const Game *game)
+{
+    return bg_eligible(game) && start_worker(game,false,true);
+}
 
 static bool transfer_resource(const char *url, bool cover)
 {
